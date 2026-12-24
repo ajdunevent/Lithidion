@@ -42,6 +42,11 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.1.2" date="2026-12-24">
+      <description>
+        <p>The About window no longer lists an individual under Code By.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-11-25">
       <description>
         <p>Lithidion now says what it is doing in the list of apps running in the background.</p>

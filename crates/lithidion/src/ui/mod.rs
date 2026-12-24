@@ -390,7 +390,6 @@ fn add_actions(app: &adw::Application, window: &adw::ApplicationWindow, state: &
                 .version(env!("CARGO_PKG_VERSION"))
                 .comments("A companion for Pebble watches on mobile Linux. Not affiliated with Core Devices or Pebble.")
                 .developer_name("Lithidion contributors")
-                .developers(["AJ Dunevent"])
                 .copyright("© 2026 Lithidion contributors")
                 .license_type(gtk::License::Gpl30)
                 .website("https://dev.dunevent.net/aj/Lithidion")
