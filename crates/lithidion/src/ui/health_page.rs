@@ -86,9 +86,20 @@ fn clear(b: &gtk::Box) {
     }
 }
 
-fn foreground(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, alpha: f64) {
-    let color = area.color();
-    cr.set_source_rgba(color.red() as f64, color.green() as f64, color.blue() as f64, alpha * color.alpha() as f64);
+type Rgb = (f64, f64, f64);
+
+const fn hex(v: u32) -> Rgb {
+    (((v >> 16) & 0xff) as f64 / 255.0, ((v >> 8) & 0xff) as f64 / 255.0, (v & 0xff) as f64 / 255.0)
+}
+
+const STEPS: Rgb = hex(0xe66100);
+const SLEEP: Rgb = hex(0x5e4fd6);
+const LIGHT_SLEEP: Rgb = hex(0xb8aff0);
+const HEART_RATE: Rgb = hex(0xe01b24);
+const BLOOD_OXYGEN: Rgb = hex(0x3584e4);
+
+fn paint(cr: &gtk::cairo::Context, (r, g, b): Rgb, alpha: f64) {
+    cr.set_source_rgba(r, g, b, alpha);
 }
 
 /// Bars, a value above each when there is room for one, and labels under them: one a bar, or
@@ -103,7 +114,7 @@ struct Chart {
 }
 
 impl Chart {
-    fn new(height: i32) -> Chart {
+    fn new(height: i32, colour: Rgb) -> Chart {
         let row = || gtk::Box::builder().homogeneous(true).build();
         let (top, bottom) = (row(), row());
         let bars: Rc<RefCell<Vec<f64>>> = Rc::default();
@@ -111,12 +122,12 @@ impl Chart {
         let area = gtk::DrawingArea::builder().content_height(height).hexpand(true).build();
         {
             let (bars, highlight) = (bars.clone(), highlight.clone());
-            area.set_draw_func(move |area, cr, width, height| {
+            area.set_draw_func(move |_, cr, width, height| {
                 let bars = bars.borrow();
                 let slot = width as f64 / bars.len().max(1) as f64;
                 let bar = (slot * if bars.len() > 12 { 0.65 } else { 0.5 }).min(28.0);
                 for (i, &v) in bars.iter().enumerate() {
-                    foreground(area, cr, if highlight.get() == Some(i) { 0.85 } else { 0.4 });
+                    paint(cr, colour, if highlight.get() == Some(i) { 1.0 } else { 0.5 });
                     let h = (v * height as f64).max(if v > 0.0 { 3.0 } else { 1.0 });
                     let x = slot * i as f64 + (slot - bar) / 2.0;
                     let r = (bar / 2.0).min(6.0).min(h / 2.0);
@@ -190,16 +201,15 @@ struct Line {
 const LINE_GAP: f64 = 30.0 / 1440.0;
 
 impl Line {
-    fn new() -> Line {
+    fn new(colour: Rgb) -> Line {
         let points: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
         let area = gtk::DrawingArea::builder().content_height(72).hexpand(true).build();
         {
             let points = points.clone();
-            area.set_draw_func(move |area, cr, width, height| {
+            area.set_draw_func(move |_, cr, width, height| {
                 let points = points.borrow();
                 let (w, h) = (width as f64, height as f64 - 4.0);
                 let at = |&(x, y): &(f64, f64)| (x * w, 2.0 + (1.0 - y) * h);
-                foreground(area, cr, 0.85);
                 cr.set_line_width(2.0);
                 cr.set_line_join(gtk::cairo::LineJoin::Round);
                 cr.set_line_cap(gtk::cairo::LineCap::Round);
@@ -211,14 +221,25 @@ impl Line {
                     }
                     let (x, y) = at(&points[i]);
                     if j - i == 1 {
+                        paint(cr, colour, 1.0);
                         cr.arc(x, y, 2.0, 0.0, std::f64::consts::TAU);
                         let _ = cr.fill();
                     } else {
-                        cr.move_to(x, y);
-                        for p in &points[i + 1..j] {
-                            let (x, y) = at(p);
-                            cr.line_to(x, y);
-                        }
+                        let trace = || {
+                            cr.move_to(x, y);
+                            for p in &points[i + 1..j] {
+                                let (x, y) = at(p);
+                                cr.line_to(x, y);
+                            }
+                        };
+                        trace();
+                        cr.line_to(at(&points[j - 1]).0, height as f64);
+                        cr.line_to(x, height as f64);
+                        cr.close_path();
+                        paint(cr, colour, 0.15);
+                        let _ = cr.fill();
+                        trace();
+                        paint(cr, colour, 1.0);
                         let _ = cr.stroke();
                     }
                     i = j;
@@ -256,11 +277,11 @@ impl SleepBar {
         let area = gtk::DrawingArea::builder().content_height(28).hexpand(true).build();
         {
             let blocks = blocks.clone();
-            area.set_draw_func(move |area, cr, width, height| {
+            area.set_draw_func(move |_, cr, width, height| {
                 let (blocks, (from, to)) = &*blocks.borrow();
                 let span = (to - from).max(1) as f64;
                 for b in blocks {
-                    foreground(area, cr, if b.deep { 0.85 } else { 0.3 });
+                    paint(cr, if b.deep { SLEEP } else { LIGHT_SLEEP }, 1.0);
                     let x = (b.start - from) as f64 / span * width as f64;
                     let w = ((b.end - b.start) as f64 / span * width as f64).max(1.0);
                     cr.rectangle(x, 0.0, w, height as f64);
@@ -417,8 +438,8 @@ impl HealthPage {
             ranges.append(t);
         }
         week.set_header_suffix(Some(&ranges));
-        let steps_chart = Chart::new(96);
-        let sleep_chart = Chart::new(96);
+        let steps_chart = Chart::new(96, STEPS);
+        let sleep_chart = Chart::new(96, SLEEP);
         let charts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card"]).build();
         let (steps_card, steps_average) = card("Steps", &steps_chart.widget);
         let (sleep_card, sleep_average) = card("Sleep", &sleep_chart.widget);
@@ -698,7 +719,7 @@ fn day_page(state: &Rc<State>, date: chrono::NaiveDate) -> adw::NavigationPage {
     hero.append(&gtk::Label::builder().label("steps").css_classes(["dim-label"]).build());
 
     let activity = adw::PreferencesGroup::new();
-    let hourly = Chart::new(72);
+    let hourly = Chart::new(72, STEPS);
     let (hourly_card, _) = card("Steps", &hourly.widget);
     let hourly_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card"]).build();
     hourly_box.append(&hourly_card);
@@ -721,8 +742,8 @@ fn day_page(state: &Rc<State>, date: chrono::NaiveDate) -> adw::NavigationPage {
     sleep_box.append(&sleep_card);
     sleep.add(&sleep_box);
 
-    let line_card = |title: &str| {
-        let line = Line::new();
+    let line_card = |title: &str, colour: Rgb| {
+        let line = Line::new(colour);
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_top(12).margin_bottom(12).build();
         content.append(&line.area);
         let axis = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -734,8 +755,8 @@ fn day_page(state: &Rc<State>, date: chrono::NaiveDate) -> adw::NavigationPage {
         group.add(&outer);
         (group, line, axis, figure)
     };
-    let (heart, heart_line, heart_axis, heart_figure) = line_card("Heart Rate");
-    let (spo2, spo2_line, spo2_axis, spo2_figure) = line_card("Blood Oxygen");
+    let (heart, heart_line, heart_axis, heart_figure) = line_card("Heart Rate", HEART_RATE);
+    let (spo2, spo2_line, spo2_axis, spo2_figure) = line_card("Blood Oxygen", BLOOD_OXYGEN);
 
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)

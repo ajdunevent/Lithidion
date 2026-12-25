@@ -4,7 +4,7 @@ Items deferred on purpose, with what they wait for. Updated 2026-11-16.
 
 ## Before the first release
 
-- **Branding**: colours and screenshots in the metainfo, to go with the app icon.
+- **Branding**: colours in the metainfo, to go with the app icon.
 - **Hardware check of 0.1.0**: pairing from scratch, reversed and forward PPoGATT, reconnection
   after the watch leaves range, a bond the watch forgot, switching watches, start at login.
 
@@ -40,8 +40,9 @@ Items deferred on purpose, with what they wait for. Updated 2026-11-16.
 
 - PutBytes resume after an interrupted transfer (init with the resume magic) is not used; an
   interrupted install starts again from the beginning.
-- The update check runs at every connection, using a release seen in the last six hours. A
-  preference to turn it off can follow if wanted.
+- The latest release is looked up at most daily, at setup, and on switching to a watch not
+  active for a day. Its notification can be turned off on the Notifications tab; the check itself
+  cannot.
 - Recovery firmware is offered only from Advanced and is not checked for updates.
 - Bundles stay in the cache folder (`~/.cache/lithidion/firmware/`); old ones are not yet
   cleaned up.
@@ -52,8 +53,9 @@ Items deferred on purpose, with what they wait for. Updated 2026-11-16.
   sent), as the official app does, instead of asking.
 - The watch's own apps (Settings, Music, Health…) are not listed or reordered.
 - Reordering is Move Up and Move Down; drag and drop can follow.
-- Update checks ask the store for each installed app once per run; the Pebble store's bulk
-  endpoint would do it in one request.
+- The daily update check asks the store for each installed app; the Pebble store's bulk endpoint
+  would do it in one request. Only the active watch's apps are checked. With Run in Background
+  off, checks happen only while the window is open.
 - Hearts, the cloud locker, and timeline tokens need an account and are left out.
 - App permissions (the `app_permissions_support` word) are not sent.
 

@@ -6,6 +6,17 @@ Lithidion talks to your Pebble watch directly over Bluetooth from a Linux phone,
 computer. It is built with GTK4 and libadwaita, and fits a phone screen as well as a desktop
 window.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/watch.png" height="600" alt="The watch connected, with its battery and PebbleOS version">
+  <img src="docs/screenshots/apps.png" height="600" alt="Watchfaces and apps on the watch">
+  <img src="docs/screenshots/catalog.png" height="600" alt="The Pebble and Rebble app stores in one catalog">
+  <img src="docs/screenshots/notifications.png" height="600" alt="Each app's notifications On, Off, or Always, and the most recent ones">
+  <img src="docs/screenshots/health.png" height="600" alt="Steps and sleep by week, month, or year, and recent activities">
+  <img src="docs/screenshots/health-day.png" height="600" alt="A day hour by hour: steps, the night's sleep, and heart rate">
+</p>
+
 ## What it does
 
 **Watch**: your watch at a glance.
@@ -20,11 +31,13 @@ settings, calendars, weather places, and health history. A replacement watch car
 same history.
 
 **PebbleOS**: installs PebbleOS on a new watch while you add it, and offers updates when a new
-release is out.
+release is out, with a notification on your device and the watch.
 
 **Apps**: watchfaces and apps from the Pebble and Rebble app stores, in one catalog, per watch. Apps
 with a phone side (PebbleKit JS) run it here, settings pages included; network access is off
-for each until you allow it.
+for each until you allow it. Installed apps are checked for updates daily in the background, with
+a count on the Apps tab and Update All, or updated automatically if you prefer; a notification says
+what is new or what was updated.
 
 **Notifications**: your device's notifications on the watch, with Dismiss and Mute from the
 watch. Each app is On, Off, or Always: during the device's Do Not Disturb or silent mode,
@@ -93,8 +106,8 @@ Everything stays on your device, in `~/.local/share/lithidion/` (or
 `~/.var/app/net.dunevent.Lithidion/data/lithidion/` under Flatpak). Notifications are read on
 this device and sent only to your watch; their history stays on it for a week. Calendar
 events go only to the watch, and contacts are read only to put a name to a caller. Health data
-comes from the watch and stays on the device, and so does dictation: speech is transcribed here
-and the text goes only to the watch. Lithidion goes online for four things:
+comes from the watch and stays on the device, and so does dictation: speech is transcribed on this
+device and the text goes only to the watch. Lithidion goes online for four things:
 
 - **PebbleOS**: when a watch connects, it looks at the latest release on
   [GitHub](https://github.com/coredevices/PebbleOS/releases), and downloads one only when you

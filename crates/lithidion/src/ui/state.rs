@@ -29,6 +29,8 @@ pub struct State {
     pub apps: RefCell<Vec<WatchApp>>,
     /// Apps being downloaded or sent, by UUID.
     pub app_progress: RefCell<HashMap<uuid::Uuid, AppProgress>>,
+    /// Newer store releases of the active watch's apps.
+    pub app_updates: RefCell<Vec<crate::appstore::StoreApp>>,
     pub notifications_enabled: Cell<bool>,
     pub phone_quiet: Cell<bool>,
     pub notify_apps: RefCell<Vec<NotifyApp>>,
@@ -61,6 +63,7 @@ impl State {
             last_install: RefCell::default(),
             apps: RefCell::default(),
             app_progress: RefCell::default(),
+            app_updates: RefCell::default(),
             notifications_enabled: Cell::new(true),
             phone_quiet: Cell::new(false),
             notify_apps: RefCell::default(),
@@ -99,6 +102,7 @@ impl State {
             Event::Session(s) => *self.session.borrow_mut() = s.clone(),
             Event::Firmware(u) => *self.firmware.borrow_mut() = u.clone(),
             Event::Apps(list) => *self.apps.borrow_mut() = list.clone(),
+            Event::AppUpdates(list) => *self.app_updates.borrow_mut() = list.clone(),
             Event::NotificationsEnabled(on) => self.notifications_enabled.set(*on),
             Event::PhoneQuiet(q) => self.phone_quiet.set(*q),
             Event::NotifyApps(list) => *self.notify_apps.borrow_mut() = list.clone(),

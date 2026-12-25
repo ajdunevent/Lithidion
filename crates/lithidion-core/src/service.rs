@@ -53,7 +53,8 @@ impl Snapshot {
             | Event::WatchPrefs(_)
             | Event::Profiles { .. }
             | Event::Dictation(_)
-            | Event::Settings(_) => Some((kind, None)),
+            | Event::Settings(_)
+            | Event::AppUpdates(_) => Some((kind, None)),
             Event::App(uuid, _) => Some((kind, Some(*uuid))),
             _ => None,
         }

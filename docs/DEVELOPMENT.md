@@ -15,6 +15,13 @@ do. The service logs to its own output: set `RUST_LOG=lithidion_core=debug` befo
 log every Pebble Protocol frame sent and received. Data lives in
 `~/.local/share/lithidion/lithidion.db`.
 
+## Screenshots
+
+`build-aux/screenshots.sh` renders `docs/screenshots` from sample data (`crates/lithidion/src/ui/readme_shots.rs`)
+in a headless Weston. It needs `weston` and `dbus-run-session`, and the network for the store
+images and catalog. The notification apps' icons come from the icon theme, so install those apps'
+icons first or they show as the generic one.
+
 ## Service
 
 The service owns `net.dunevent.Lithidion.Service` on the session bus, at
@@ -35,6 +42,25 @@ unless Run in Background is off; Quit stops both.
 
 Under Flatpak the service sets its status in the Background portal (version 2 and later) from the
 connection and firmware updates, for the desktop's list of background apps.
+
+## Updates
+
+The service looks up the active watch's apps in the stores when the watch connects, when a window
+opens, and hourly, each time only if the last lookup is a day old (`apps_checked:{watch}`). Found
+updates go to windows as `AppUpdates`, kept in the snapshot.
+
+The latest PebbleOS release is looked up by the service and cached for a day, for every watch;
+a failed lookup is cached the same way, so it is not retried sooner. Each connection compares the
+watch's firmware with the cached result. GitHub is asked again once the cache is a day old, when a
+watch is being added, and on switching to a watch last active over a day ago (`selected:{watch}`).
+Check and installs ask afresh, at most once a minute.
+
+Notifications go through `org.freedesktop.Notifications` from `backend/alerts.rs`, so the
+notification monitor forwards them to the watch like any other app's. Each kind (firmware, apps)
+keeps one notification, replaced as more arrive. A click sends `Event::Show` with the tab and
+starts the window if none is open; a window becoming active sends `WindowOpened`, which closes
+them. Each app release and firmware tag is notified once (`update_notified:{watch}:{uuid}`,
+`firmware_notified:{watch}`).
 
 ## Flatpak
 

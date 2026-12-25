@@ -20,6 +20,7 @@ pub struct AppsPage {
     faces: adw::PreferencesGroup,
     apps: adw::PreferencesGroup,
     rows: RefCell<Vec<(adw::PreferencesGroup, adw::ActionRow)>>,
+    updates: adw::ActionRow,
     /// The store's copy of each installed store app, looked up once per run.
     latest: RefCell<HashMap<Uuid, StoreApp>>,
     asked: RefCell<HashSet<Uuid>>,
@@ -38,6 +39,10 @@ impl AppsPage {
         store_row.add_prefix(&gtk::Image::builder().icon_name("lithidion-grid-symbolic").pixel_size(24).build());
         store_row.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
         store_group.add(&store_row);
+        let updates = adw::ActionRow::builder().visible(false).build();
+        let update_all = gtk::Button::builder().label("Update All").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+        updates.add_suffix(&update_all);
+        store_group.add(&updates);
         let faces = adw::PreferencesGroup::builder().title("Watchfaces").build();
         let apps = adw::PreferencesGroup::builder().title("Apps").build();
         let column = gtk::Box::builder()
@@ -63,6 +68,7 @@ impl AppsPage {
             faces,
             apps,
             rows: RefCell::default(),
+            updates,
             latest: RefCell::default(),
             asked: RefCell::default(),
         });
@@ -76,10 +82,14 @@ impl AppsPage {
             });
         }
         {
+            let state = state.clone();
+            update_all.connect_clicked(move |_| state.send(Command::UpdateAllApps));
+        }
+        {
             let (page2, state2) = (page.clone(), Rc::downgrade(state));
             state.listen(move |e| {
                 let Some(state) = state2.upgrade() else { return false };
-                if matches!(e, Event::Watches { .. } | Event::Apps(_) | Event::App(..) | Event::Link(_)) {
+                if matches!(e, Event::Watches { .. } | Event::Apps(_) | Event::AppUpdates(_) | Event::App(..) | Event::Link(_)) {
                     page2.refresh(&state);
                 }
                 true
@@ -100,6 +110,9 @@ impl AppsPage {
             return;
         }
         self.widget.set_visible_child_name("apps");
+        let updates = state.app_updates.borrow().len();
+        self.updates.set_visible(updates > 0);
+        self.updates.set_title(&if updates == 1 { "1 Update Available".to_string() } else { format!("{updates} Updates Available") });
         for (group, row) in self.rows.borrow_mut().drain(..) {
             group.remove(&row);
         }
@@ -134,8 +147,7 @@ impl AppsPage {
         neighbours: (Option<Uuid>, Option<Uuid>),
     ) -> adw::ActionRow {
         let a = &item.app;
-        let latest = self.latest.borrow().get(&a.uuid).cloned();
-        let update = latest.as_ref().filter(|l| appstore::newer(&l.version, &a.version)).cloned();
+        let update = state.app_updates.borrow().iter().find(|u| u.uuid == a.uuid).cloned();
         let subtitle = match state.app_progress.borrow().get(&a.uuid) {
             Some(AppProgress::Downloading(f)) => format!("Downloading… {} %", (f * 100.0) as u32),
             Some(AppProgress::Sending(f)) => format!("Sending to the watch… {} %", (f * 100.0) as u32),
@@ -184,7 +196,8 @@ impl AppsPage {
             let (state, page, installed) = (state.clone(), Rc::downgrade(self), a.clone());
             row.connect_activated(move |_| {
                 let Some(nav) = page.upgrade().and_then(|p| p.nav.get().cloned()) else { return };
-                let listing = page.upgrade().and_then(|p| p.latest.borrow().get(&installed.uuid).cloned());
+                let update = state.app_updates.borrow().iter().find(|u| u.uuid == installed.uuid).cloned();
+                let listing = update.or_else(|| page.upgrade().and_then(|p| p.latest.borrow().get(&installed.uuid).cloned()));
                 nav.push(&match listing {
                     Some(l) => store_page::app_page(&state, l),
                     None => store_page::installed_page(&state, &installed),
@@ -194,7 +207,7 @@ impl AppsPage {
         row
     }
 
-    /// Asks the store once per app and run for its latest version.
+    /// Asks the store once per app and run for its listing, for the app's page.
     fn look_up_updates(self: &Rc<Self>, state: &Rc<State>, list: &[WatchApp]) {
         let Some(platform) = state.platform() else { return };
         for item in list {

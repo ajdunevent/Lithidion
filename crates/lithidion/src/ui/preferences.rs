@@ -31,10 +31,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, toasts: &adw::
     let launch = adw::ComboRow::builder().title("Launch With Profile").model(&gtk::StringList::new(&["Last Used", "Select"])).build();
     launch.set_selected(state.pref(|p| p.launch_with_chooser) as u32);
     let dictation = adw::SwitchRow::builder().title("Dictation").build();
-    let pictures = adw::SwitchRow::builder()
-        .title("Pictures in Notifications")
-        .active(state.pref(|p| p.pictures))
-        .build();
+    let pictures = adw::SwitchRow::builder().title("Pictures in Notifications").active(state.pref(|p| p.pictures)).build();
     general.add(&units);
     general.add(&launch);
     general.add(&dictation);
@@ -55,6 +52,21 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, toasts: &adw::
         let state = state.clone();
         launch.connect_selected_notify(move |r| {
             state.send(crate::backend::Command::SetLaunchWithChooser(r.selected() == 1));
+        });
+    }
+
+    let updates = adw::PreferencesGroup::builder().title("Updates").build();
+    let auto = adw::SwitchRow::builder()
+        .title("Update Apps Automatically")
+        .subtitle("Firmware updates always ask first")
+        .active(state.pref(|p| p.auto_update_apps))
+        .build();
+    updates.add(&auto);
+    page.add(&updates);
+    {
+        let state = state.clone();
+        auto.connect_active_notify(move |r| {
+            state.send(Command::SetUpdateSetting(crate::settings::UpdateSetting::AutoUpdateApps, r.is_active()))
         });
     }
 

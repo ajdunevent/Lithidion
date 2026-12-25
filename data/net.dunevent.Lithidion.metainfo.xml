@@ -24,6 +24,32 @@
     </ul>
     <p>Not affiliated with Core Devices or Pebble.</p>
   </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Your watch at a glance</caption>
+      <image>https://dev.dunevent.net/aj/Lithidion/raw/branch/main/docs/screenshots/watch.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Watchfaces and apps on the watch</caption>
+      <image>https://dev.dunevent.net/aj/Lithidion/raw/branch/main/docs/screenshots/apps.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The Pebble and Rebble app stores in one catalog</caption>
+      <image>https://dev.dunevent.net/aj/Lithidion/raw/branch/main/docs/screenshots/catalog.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Each app's notifications On, Off, or Always</caption>
+      <image>https://dev.dunevent.net/aj/Lithidion/raw/branch/main/docs/screenshots/notifications.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Steps and sleep by week, month, or year</caption>
+      <image>https://dev.dunevent.net/aj/Lithidion/raw/branch/main/docs/screenshots/health.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A day hour by hour</caption>
+      <image>https://dev.dunevent.net/aj/Lithidion/raw/branch/main/docs/screenshots/health-day.png</image>
+    </screenshot>
+  </screenshots>
   <content_rating type="oars-1.1"/>
   <launchable type="desktop-id">net.dunevent.Lithidion.desktop</launchable>
   <developer id="net.dunevent">
@@ -42,6 +68,17 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.2.0" date="2026-12-25">
+      <description>
+        <p>Updates for PebbleOS and your watch's apps now come to you.</p>
+        <ul>
+          <li>Installed apps are checked for updates daily, with a count on the Apps tab and Update All, or are updated automatically</li>
+          <li>Notifications for new PebbleOS releases and app updates, also on the watch</li>
+          <li>Health charts in colour</li>
+          <li>Screenshots</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.2" date="2026-12-24">
       <description>
         <p>The About window no longer lists an individual under Code By.</p>

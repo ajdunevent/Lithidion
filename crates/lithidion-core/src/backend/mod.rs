@@ -12,11 +12,13 @@ pub fn pbw_for_tests(path: &std::path::Path) -> (uuid::Uuid, String, String, std
     let b = pbw::Pbw::open(path).unwrap();
     (b.info.uuid, b.info.title().to_string(), b.script().unwrap().unwrap(), b.info.app_keys.clone())
 }
+mod alerts;
 mod desktop;
 mod diagnostics;
 pub mod dictation;
 mod eds;
 pub mod pictures;
+mod updates;
 pub use eds::calendars as list_calendars;
 mod firmware;
 mod gatt_server;
@@ -130,6 +132,11 @@ pub enum Command {
     SetDictation(bool),
     /// Pictures in notifications, for watches that show them.
     SetPictures(bool),
+    SetUpdateSetting(settings::UpdateSetting, bool),
+    /// Installs every update found for the active watch's apps.
+    UpdateAllApps,
+    /// A window opened: its notifications are taken down, and a stale update check is run.
+    WindowOpened,
     Shutdown,
 }
 
@@ -276,6 +283,10 @@ pub enum Event {
     Error(String),
     Dictation(dictation::State),
     Settings(Box<settings::View>),
+    /// Newer store releases of the active watch's apps.
+    AppUpdates(Vec<crate::appstore::StoreApp>),
+    /// A notification was clicked: the window shows this tab.
+    Show(String),
 }
 
 pub fn spawn(db_path: PathBuf) -> (async_channel::Sender<Command>, async_channel::Receiver<Event>) {
@@ -335,6 +346,18 @@ enum Internal {
     HealthData(crate::store::ProfileId),
     /// Whether the connected watch takes health settings.
     HealthSettable(bool),
+    FirmwareAvailable(String),
+    AppUpdates {
+        watch: WatchId,
+        found: Vec<crate::appstore::StoreApp>,
+    },
+    /// An update found in the background was installed.
+    AppUpdated {
+        watch: WatchId,
+        title: String,
+        version: String,
+    },
+    AlertClicked(alerts::Kind),
 }
 
 /// What the watch keeps for bug reports.
@@ -395,6 +418,10 @@ struct Backend {
     supervisor: Option<Supervisor>,
     /// The watch being added, by address, until its first session starts.
     adding: Option<Address>,
+    /// The latest PebbleOS release, and when it was looked up.
+    releases: Releases,
+    /// The next connection looks up the latest PebbleOS release even if one is cached.
+    fresh_firmware: bool,
     scan: Option<tokio::task::AbortHandle>,
     found: Vec<bluetooth::Found>,
     /// Shared with the supervisor: an install must not be interrupted.
@@ -415,6 +442,12 @@ struct Backend {
     health_settable: bool,
     /// The speech model being downloaded.
     dictation_download: Option<tokio::task::AbortHandle>,
+    alerts: Option<mpsc::UnboundedSender<alerts::Alert>>,
+    /// The active watch's app updates, and the watch they are for.
+    app_updates: (Option<WatchId>, Vec<crate::appstore::StoreApp>),
+    checking_apps: bool,
+    /// A tab a clicked notification asked for, for a window still starting.
+    show: Option<(String, Instant)>,
 }
 
 /// The music-control messages for what is playing.
@@ -456,6 +489,8 @@ impl Backend {
             server: ServerSlot::default(),
             supervisor: None,
             adding: None,
+            releases: Arc::default(),
+            fresh_firmware: false,
             scan: None,
             found: Vec::new(),
             updating: Arc::default(),
@@ -469,6 +504,10 @@ impl Backend {
             icon_sources: HashMap::new(),
             health_settable: true,
             dictation_download: None,
+            alerts: None,
+            app_updates: (None, Vec::new()),
+            checking_apps: false,
+            show: None,
         }
     }
 
@@ -545,6 +584,12 @@ impl Backend {
         }
     }
 
+    fn install_found_updates(&mut self, background: bool) {
+        for app in self.app_updates.1.clone() {
+            self.install(AppSource::Store(Box::new(app)), background);
+        }
+    }
+
     fn send_settings(&self) {
         self.emit(Event::Settings(Box::new(settings::view(&self.db()))));
     }
@@ -583,7 +628,7 @@ impl Backend {
         self.emit(Event::Health(view));
     }
 
-    fn send_watches(&self) {
+    fn send_watches(&mut self) {
         let db = self.db();
         match (db.watches(), settings::active_watch(&db)) {
             (Ok(watches), Ok(active)) => self.emit(Event::Watches { watches, active }),
@@ -597,15 +642,66 @@ impl Backend {
         settings::active_watch(&self.db()).ok().flatten()
     }
 
-    fn send_apps(&self) {
-        let list = match self.active_id() {
+    fn send_apps(&mut self) {
+        let active = self.active_id();
+        let list: Vec<WatchApp> = match active {
             Some(id) => self.db().watch_apps(id).unwrap_or_default(),
             None => Vec::new(),
         };
-        self.emit(Event::Apps(list.into_iter().filter(|a| a.state != OnWatch::ToDelete).collect()));
+        let list: Vec<WatchApp> = list.into_iter().filter(|a| a.state != OnWatch::ToDelete).collect();
+        let installed: Vec<crate::store::App> = list.iter().map(|a| a.app.clone()).collect();
+        let updates = if self.app_updates.0 == active { updates::still_newer(&self.app_updates.1, &installed) } else { Vec::new() };
+        self.emit(Event::Apps(list));
+        if updates != self.app_updates.1 || self.app_updates.0 != active {
+            self.app_updates = (active, updates.clone());
+            self.emit(Event::AppUpdates(updates));
+        }
+    }
+
+    fn watch_name(&self, id: WatchId) -> String {
+        self.db()
+            .watch(id)
+            .ok()
+            .flatten()
+            .map(|w| w.nickname.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| w.name()))
+            .unwrap_or_else(|| "Pebble".to_string())
+    }
+
+    fn alert(&self, a: alerts::Alert) {
+        if let Some(tx) = &self.alerts {
+            let _ = tx.send(a);
+        }
+    }
+
+    /// Looks up the active watch's apps in the stores, if not done in the last day or `force`.
+    fn check_app_updates(&mut self, force: bool) {
+        let Some(watch) = self.active_id() else { return };
+        if self.checking_apps {
+            return;
+        }
+        let stale = settings::apps_checked(&self.db(), watch).is_none_or(|at| now() - at >= updates::EVERY);
+        if !force && !stale {
+            return;
+        }
+        let platform =
+            self.db().watch(watch).ok().flatten().and_then(|w| w.hardware).and_then(|h| HardwarePlatform::from_number(h).app_platform);
+        let Some(platform) = platform else { return };
+        let apps: Vec<crate::store::App> =
+            self.db().watch_apps(watch).unwrap_or_default().into_iter().filter(|a| a.state != OnWatch::ToDelete).map(|a| a.app).collect();
+        self.checking_apps = true;
+        let internal = self.internal_tx.clone();
+        tokio::spawn(async move {
+            let found = updates::find(apps, platform).await;
+            let _ = internal.send(Internal::AppUpdates { watch, found });
+        });
     }
 
     fn install_app(&mut self, source: AppSource) {
+        self.install(source, false);
+    }
+
+    /// `background`: an update found by the daily check, reported by a notification when done.
+    fn install(&mut self, source: AppSource, background: bool) {
         let Some(watch) = self.active_id() else {
             self.emit(Event::Error("Add a watch before installing apps".to_string()));
             return;
@@ -646,6 +742,9 @@ impl Backend {
                         return;
                     }
                     tracing::info!(uuid = %app.uuid, title = %app.title, version = %app.version, "app added");
+                    if background {
+                        let _ = internal.send(Internal::AppUpdated { watch, title: app.title.clone(), version: app.version.clone() });
+                    }
                     // A store install keeps showing its finished download until the watch takes it.
                     if uuid.is_none() {
                         let _ = events.send(Event::Toast(format!("{} added", app.title))).await;
@@ -887,13 +986,25 @@ impl Backend {
         if dictation && !dictation::model_ready() {
             self.download_speech_model();
         }
+        {
+            let (clicked, mut clicks) = mpsc::unbounded_channel();
+            self.alerts = Some(alerts::spawn(clicked));
+            let internal = self.internal_tx.clone();
+            tokio::spawn(async move {
+                while let Some(kind) = clicks.recv().await {
+                    let _ = internal.send(Internal::AlertClicked(kind));
+                }
+            });
+        }
         self.start_active().await;
+        let mut update_tick = tokio::time::interval_at(Instant::now() + Duration::from_secs(3600), Duration::from_secs(3600));
         let mut calendar_tick = tokio::time::interval_at(Instant::now() + Duration::from_secs(900), Duration::from_secs(900));
         let mut weather_tick = tokio::time::interval_at(Instant::now() + Duration::from_secs(1800), Duration::from_secs(1800));
         loop {
             tokio::select! {
                 _ = calendar_tick.tick() => self.control(Control::SyncCalendar),
                 _ = weather_tick.tick() => self.control(Control::SyncWeather),
+                _ = update_tick.tick() => self.check_app_updates(false),
                 cmd = self.commands.recv() => match cmd {
                     Ok(Command::Shutdown) | Err(_) => break,
                     Ok(c) => self.command(c).await,
@@ -950,6 +1061,7 @@ impl Backend {
                 | Command::SetLaunchWithChooser(_)
                 | Command::SetCatalogSources(_)
                 | Command::SetGeneral(_)
+                | Command::SetUpdateSetting(..)
         );
         self.dispatch(cmd).await;
         if changes_settings {
@@ -988,9 +1100,11 @@ impl Backend {
                 self.supervise(a, hardware).await;
             }
             Command::Switch(id) => {
-                if settings::active_watch(&self.db()).ok().flatten() == Some(id) && self.supervisor.is_some() {
+                let previous = settings::active_watch(&self.db()).ok().flatten();
+                if previous == Some(id) && self.supervisor.is_some() {
                     return;
                 }
+                self.selecting(previous, id);
                 if let Err(e) = settings::set_active_watch(&self.db(), Some(id)) {
                     self.emit(Event::Error(format!("{e:#}")));
                     return;
@@ -1155,6 +1269,24 @@ impl Backend {
             }
             Command::DeleteProfile(id) => self.delete_profile(id).await,
             Command::SetDictation(on) => self.set_dictation(on).await,
+            Command::SetUpdateSetting(which, on) => {
+                if let Err(e) = settings::set_update_setting(&self.db(), which, on) {
+                    self.emit(Event::Error(format!("cannot save the setting: {e:#}")));
+                }
+                if which == settings::UpdateSetting::AutoUpdateApps && on {
+                    self.install_found_updates(false);
+                }
+            }
+            Command::UpdateAllApps => self.install_found_updates(false),
+            Command::WindowOpened => {
+                self.alert(alerts::Alert::Clear);
+                if let Some((tab, at)) = self.show.take() {
+                    if at.elapsed() < Duration::from_secs(60) {
+                        self.emit(Event::Show(tab));
+                    }
+                }
+                self.check_app_updates(false);
+            }
             Command::SetPictures(on) => {
                 if let Err(e) = settings::set_pictures(&self.db(), on) {
                     self.emit(Event::Error(format!("cannot save the pictures setting: {e:#}")));
@@ -1230,6 +1362,10 @@ impl Backend {
                 let added = self.adding == Some(address);
                 if added {
                     self.adding = None;
+                    let previous = settings::active_watch(&self.db()).ok().flatten();
+                    self.selecting(previous, id);
+                    // The release was looked up by this connection already.
+                    self.fresh_firmware = false;
                     let _ = settings::set_active_watch(&self.db(), Some(id));
                 }
                 // The list goes first so the UI can name the new watch.
@@ -1238,6 +1374,7 @@ impl Backend {
                 self.control(Control::Music(music_messages(self.music.as_ref())));
                 if !info.version.running.is_recovery() {
                     self.send_missed();
+                    self.check_app_updates(false);
                 }
                 if added {
                     self.emit(Event::Paired(Ok(Paired { id, recovery: info.version.running.is_recovery() })));
@@ -1256,6 +1393,56 @@ impl Backend {
                 }
             }
             Internal::AppsChanged => self.send_apps(),
+            Internal::FirmwareAvailable(tag) => {
+                let Some(watch) = self.active_id() else { return };
+                let db = self.db();
+                if settings::notify_firmware(&db) && settings::firmware_notified(&db, watch).as_deref() != Some(tag.as_str()) {
+                    let _ = settings::set_firmware_notified(&db, watch, &tag);
+                    drop(db);
+                    self.alert(alerts::Alert::Firmware { watch: self.watch_name(watch), tag });
+                }
+            }
+            Internal::AppUpdates { watch, found } => {
+                self.checking_apps = false;
+                let _ = settings::set_apps_checked(&self.db(), watch, now());
+                if self.active_id() != Some(watch) {
+                    return;
+                }
+                self.app_updates = (Some(watch), found.clone());
+                self.emit(Event::AppUpdates(found.clone()));
+                if settings::auto_update_apps(&self.db()) {
+                    self.install_found_updates(true);
+                } else if settings::notify_app_updates(&self.db()) {
+                    let name = self.watch_name(watch);
+                    for app in found {
+                        // Each release once.
+                        let key = format!("update_notified:{watch}:{}", app.uuid);
+                        if self.db().setting(&key).ok().flatten().as_deref() == Some(app.version.as_str()) {
+                            continue;
+                        }
+                        let _ = self.db().set_setting(&key, &app.version);
+                        self.alert(alerts::Alert::App { watch: name.clone(), title: app.title, version: app.version, installed: false });
+                    }
+                }
+            }
+            Internal::AppUpdated { watch, title, version } => {
+                if settings::notify_app_updates(&self.db()) {
+                    self.alert(alerts::Alert::App { watch: self.watch_name(watch), title, version, installed: true });
+                }
+            }
+            Internal::AlertClicked(kind) => {
+                let tab = kind.tab().to_string();
+                self.show = Some((tab.clone(), Instant::now()));
+                self.emit(Event::Show(tab));
+                match std::env::current_exe().map(|e| e.with_file_name("lithidion")) {
+                    Ok(exe) => {
+                        if let Err(e) = std::process::Command::new(&exe).spawn() {
+                            tracing::warn!(error = %e, "the window did not start");
+                        }
+                    }
+                    Err(e) => tracing::warn!(error = %e, "the window did not start"),
+                }
+            }
             Internal::HealthData(profile) => {
                 if self.db().profile().ok() == Some(profile) {
                     self.send_health();
@@ -1400,6 +1587,17 @@ impl Backend {
         }
     }
 
+    /// Records the switch, and has the next connection look up PebbleOS releases afresh if `to`
+    /// was last active over a day ago.
+    fn selecting(&mut self, from: Option<WatchId>, to: WatchId) {
+        let at = now();
+        let last = settings::selected_at(&self.db(), to);
+        self.fresh_firmware = last.is_none_or(|t| at - t > updates::EVERY);
+        for w in from.into_iter().chain([to]) {
+            let _ = settings::set_selected_at(&self.db(), w, at);
+        }
+    }
+
     async fn stop_supervisor(&mut self) {
         if let Some(s) = self.supervisor.take() {
             let _ = s.control.send(Control::Stop);
@@ -1442,7 +1640,8 @@ impl Backend {
                 platform,
                 adding: self.adding == Some(address),
                 server: self.server.clone(),
-                releases: Arc::default(),
+                releases: self.releases.clone(),
+                fresh_firmware: AtomicBool::new(std::mem::take(&mut self.fresh_firmware) || self.adding == Some(address)),
                 updating: self.updating.clone(),
                 store: self.store.clone(),
                 apps_online: self.apps_online.clone(),
@@ -1514,6 +1713,9 @@ impl Backend {
         }
         if active {
             let next = self.db().watches().ok().and_then(|w| w.first().map(|w| w.id));
+            if let Some(next) = next {
+                self.selecting(None, next);
+            }
             let _ = settings::set_active_watch(&self.db(), next);
             self.send_watches();
             self.send_health();
@@ -1545,7 +1747,9 @@ struct Ctx {
     adding: bool,
     server: ServerSlot,
     /// The last release seen, so reconnecting does not ask GitHub every time.
-    releases: Arc<Mutex<Option<(Instant, firmware::Release)>>>,
+    releases: Releases,
+    /// Taken by the first connection's firmware check.
+    fresh_firmware: AtomicBool,
     /// Set while firmware is being downloaded or installed, or while the watch restarts after it.
     updating: Arc<AtomicBool>,
     store: apps::Db,
@@ -1752,7 +1956,7 @@ async fn connect_and_run(
             job = Some(Job::install(ctx, &protocol, &watch, FirmwareSource::File(path), true));
         }
         Some(_) => ctx.firmware(Update::Failed("the watch did not restart into its recovery firmware".to_string())),
-        None => job = Some(Job::check(ctx, &watch, false)),
+        None => job = Some(Job::check(ctx, &watch, ctx.fresh_firmware.swap(false, Ordering::Relaxed))),
     }
 
     // Apps need PebbleOS, and the platform to pick a build.
@@ -2073,6 +2277,9 @@ async fn connect_and_run(
             },
             _ = time_sync.tick() => {
                 let _ = protocol.send(endpoint::TIME, &session::time_message());
+                if release_stale(&ctx.releases) && !job.as_ref().is_some_and(|j| j.installing) {
+                    job = Some(Job::check(ctx, &watch, false));
+                }
                 let today = crate::host::Zone::now().date_naive();
                 if let (Some(h), Some((_, day))) = (health_watch, stats_sent) {
                     if day != today {
@@ -2406,13 +2613,19 @@ impl Drop for Job {
 impl Job {
     fn check(ctx: &Ctx, watch: &WatchFirmware, fresh: bool) -> Job {
         let (events, updating, releases, watch) = (ctx.events.clone(), ctx.updating.clone(), ctx.releases.clone(), watch.clone());
+        let internal = ctx.internal.clone();
         let handle = tokio::spawn(async move {
             let emit = |u| {
                 report(&events, &updating, u);
             };
             emit(Update::Checking);
             match check_update(&releases, &watch, fresh).await {
-                Ok(u) => emit(u),
+                Ok(u) => {
+                    if let Update::Available { tag, .. } = &u {
+                        let _ = internal.send(Internal::FirmwareAvailable(tag.clone()));
+                    }
+                    emit(u)
+                }
                 Err(e) => {
                     tracing::info!(error = format!("{e:#}"), "update check failed");
                     emit(Update::CheckFailed(format!("{e:#}")));
@@ -2495,24 +2708,29 @@ fn bail_route(builds: &[pebble_protocol::firmware::Build]) -> Result<usize> {
     Err(anyhow!("this bundle has no build this watch can install now (slots {slots:?})"))
 }
 
-async fn latest_release(
-    cache: &Mutex<Option<(Instant, firmware::Release)>>,
-    client: &reqwest::Client,
-    fresh: bool,
-) -> Result<firmware::Release> {
-    let cached = cache.lock().expect("not poisoned").clone();
-    if let Some((at, release)) = cached {
-        // GitHub allows 60 unauthenticated requests an hour.
-        if !fresh && at.elapsed() < Duration::from_secs(6 * 3600) || at.elapsed() < Duration::from_secs(60) {
-            return Ok(release);
-        }
-    }
-    let release = firmware::latest_release(client).await?;
-    *cache.lock().expect("not poisoned") = Some((Instant::now(), release.clone()));
-    Ok(release)
+type Lookup = Option<(Instant, std::result::Result<firmware::Release, String>)>;
+type Releases = Arc<Mutex<Lookup>>;
+
+const RELEASE_AGE: Duration = Duration::from_secs(updates::EVERY as u64);
+
+fn release_stale(cache: &Mutex<Lookup>) -> bool {
+    cache.lock().expect("not poisoned").as_ref().is_none_or(|(at, _)| at.elapsed() >= RELEASE_AGE)
 }
 
-async fn check_update(cache: &Mutex<Option<(Instant, firmware::Release)>>, watch: &WatchFirmware, fresh: bool) -> Result<Update> {
+async fn latest_release(cache: &Mutex<Lookup>, client: &reqwest::Client, fresh: bool) -> Result<firmware::Release> {
+    let cached = cache.lock().expect("not poisoned").clone();
+    if let Some((at, result)) = cached {
+        // Failed lookups count too. GitHub allows 60 unauthenticated requests an hour.
+        if !fresh && at.elapsed() < RELEASE_AGE || at.elapsed() < Duration::from_secs(60) {
+            return result.map_err(|e| anyhow!(e));
+        }
+    }
+    let result = firmware::latest_release(client).await.map_err(|e| format!("{e:#}"));
+    *cache.lock().expect("not poisoned") = Some((Instant::now(), result.clone()));
+    result.map_err(|e| anyhow!(e))
+}
+
+async fn check_update(cache: &Mutex<Lookup>, watch: &WatchFirmware, fresh: bool) -> Result<Update> {
     let client = firmware::client()?;
     let release = latest_release(cache, &client, fresh).await?;
     let Some(asset) = firmware::asset(&release, firmware::Kind::Normal, &watch.hardware_revision) else {

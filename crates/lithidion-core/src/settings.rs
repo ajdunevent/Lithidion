@@ -48,6 +48,9 @@ pub struct View {
     pub units: crate::units::Units,
     pub launch_with_chooser: bool,
     pub pictures: bool,
+    pub auto_update_apps: bool,
+    pub notify_firmware: bool,
+    pub notify_app_updates: bool,
     pub catalog_sources: Vec<Source>,
     pub calendars: Vec<String>,
     pub weather: WeatherSettings,
@@ -73,6 +76,9 @@ pub fn view(store: &Store) -> View {
         units: crate::units::stored(store),
         launch_with_chooser: launch_with_chooser(store),
         pictures: pictures(store),
+        auto_update_apps: auto_update_apps(store),
+        notify_firmware: notify_firmware(store),
+        notify_app_updates: notify_app_updates(store),
         catalog_sources: catalog_sources(store),
         calendars: calendars(store),
         weather: weather(store),
@@ -272,6 +278,69 @@ pub fn set_dictation(store: &Store, on: bool) -> Result<()> {
 }
 
 /// Pictures in notifications, for watches that show them. Off until turned on.
+const AUTO_UPDATE_APPS: &str = "auto_update_apps";
+const NOTIFY_FIRMWARE: &str = "notify_firmware";
+const NOTIFY_APP_UPDATES: &str = "notify_app_updates";
+
+/// Off until turned on.
+pub fn auto_update_apps(store: &Store) -> bool {
+    flag(store, AUTO_UPDATE_APPS, false).unwrap_or(false)
+}
+
+/// On until turned off.
+pub fn notify_firmware(store: &Store) -> bool {
+    flag(store, NOTIFY_FIRMWARE, true).unwrap_or(true)
+}
+
+/// On until turned off.
+pub fn notify_app_updates(store: &Store) -> bool {
+    flag(store, NOTIFY_APP_UPDATES, true).unwrap_or(true)
+}
+
+/// One of the three update settings, by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum UpdateSetting {
+    AutoUpdateApps,
+    NotifyFirmware,
+    NotifyAppUpdates,
+}
+
+pub fn set_update_setting(store: &Store, which: UpdateSetting, on: bool) -> Result<()> {
+    let key = match which {
+        UpdateSetting::AutoUpdateApps => AUTO_UPDATE_APPS,
+        UpdateSetting::NotifyFirmware => NOTIFY_FIRMWARE,
+        UpdateSetting::NotifyAppUpdates => NOTIFY_APP_UPDATES,
+    };
+    store.set_setting(key, if on { "1" } else { "0" })
+}
+
+/// When a watch's apps were last looked up in the stores.
+pub fn apps_checked(store: &Store, watch: crate::store::WatchId) -> Option<i64> {
+    store.setting(&format!("apps_checked:{watch}")).ok().flatten().and_then(|v| v.parse().ok())
+}
+
+pub fn set_apps_checked(store: &Store, watch: crate::store::WatchId, at: i64) -> Result<()> {
+    store.set_setting(&format!("apps_checked:{watch}"), &at.to_string())
+}
+
+/// The PebbleOS release last notified for a watch, so each is notified once.
+pub fn firmware_notified(store: &Store, watch: crate::store::WatchId) -> Option<String> {
+    store.setting(&format!("firmware_notified:{watch}")).ok().flatten()
+}
+
+pub fn set_firmware_notified(store: &Store, watch: crate::store::WatchId, tag: &str) -> Result<()> {
+    store.set_setting(&format!("firmware_notified:{watch}"), tag)
+}
+
+/// When a watch was last the active one.
+pub fn selected_at(store: &Store, watch: crate::store::WatchId) -> Option<i64> {
+    store.setting(&format!("selected:{watch}")).ok().flatten().and_then(|v| v.parse().ok())
+}
+
+pub fn set_selected_at(store: &Store, watch: crate::store::WatchId, at: i64) -> Result<()> {
+    store.set_setting(&format!("selected:{watch}"), &at.to_string())
+}
+
 pub fn pictures(store: &Store) -> bool {
     store.setting(PICTURES).ok().flatten().as_deref() == Some("on")
 }

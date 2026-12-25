@@ -24,6 +24,8 @@ pub struct NotificationsPage {
     pub widget: gtk::ScrolledWindow,
     enabled: adw::SwitchRow,
     quiet: adw::ActionRow,
+    firmware: adw::SwitchRow,
+    app_updates: adw::SwitchRow,
     apps: adw::PreferencesGroup,
     recent: adw::PreferencesGroup,
     clear: gtk::Button,
@@ -40,6 +42,11 @@ impl NotificationsPage {
         quiet.add_prefix(&gtk::Image::from_icon_name("lithidion-notifications-symbolic"));
         main.add(&enabled);
         main.add(&quiet);
+        let updates = adw::PreferencesGroup::builder().title("Updates").build();
+        let firmware = adw::SwitchRow::builder().title("Notify When New Firmware Is Available").build();
+        let app_updates = adw::SwitchRow::builder().build();
+        updates.add(&firmware);
+        updates.add(&app_updates);
         let apps = adw::PreferencesGroup::builder().title("Apps").build();
         let recent = adw::PreferencesGroup::builder().title("Recent").build();
         let clear = gtk::Button::builder().label("Clear").valign(gtk::Align::Center).css_classes(["flat"]).build();
@@ -53,6 +60,7 @@ impl NotificationsPage {
             .margin_end(12)
             .build();
         column.append(&main);
+        column.append(&updates);
         column.append(&apps);
         column.append(&recent);
         let clamp = adw::Clamp::builder().maximum_size(640).child(&column).build();
@@ -62,6 +70,8 @@ impl NotificationsPage {
             widget,
             enabled,
             quiet,
+            firmware,
+            app_updates,
             apps,
             recent,
             clear,
@@ -76,6 +86,17 @@ impl NotificationsPage {
                 }
             });
         }
+        for (row, which) in [
+            (&page.firmware, crate::settings::UpdateSetting::NotifyFirmware),
+            (&page.app_updates, crate::settings::UpdateSetting::NotifyAppUpdates),
+        ] {
+            let (state, page2) = (state.clone(), Rc::downgrade(&page));
+            row.connect_active_notify(move |row| {
+                if page2.upgrade().is_some_and(|p| !p.updating.get()) {
+                    state.send(Command::SetUpdateSetting(which, row.is_active()));
+                }
+            });
+        }
         {
             let state = state.clone();
             page.clear.connect_clicked(move |_| state.send(Command::ClearNotifyHistory));
@@ -85,7 +106,14 @@ impl NotificationsPage {
             let (page2, state2) = (page.clone(), Rc::downgrade(state));
             state.listen(move |e| {
                 let Some(state) = state2.upgrade() else { return false };
-                if matches!(e, Event::NotificationsEnabled(_) | Event::NotifyApps(_) | Event::NotifyHistory(_) | Event::PhoneQuiet(_)) {
+                if matches!(
+                    e,
+                    Event::NotificationsEnabled(_)
+                        | Event::NotifyApps(_)
+                        | Event::NotifyHistory(_)
+                        | Event::PhoneQuiet(_)
+                        | Event::Settings(_)
+                ) {
                     page2.refresh(&state);
                 }
                 true
@@ -103,7 +131,14 @@ impl NotificationsPage {
     fn refresh(&self, state: &Rc<State>) {
         self.updating.set(true);
         self.enabled.set_active(state.notifications_enabled.get());
+        self.firmware.set_active(state.pref(|p| p.notify_firmware));
+        self.app_updates.set_active(state.pref(|p| p.notify_app_updates));
         self.updating.set(false);
+        self.app_updates.set_title(if state.pref(|p| p.auto_update_apps) {
+            "Notify When App Updates Are Installed"
+        } else {
+            "Notify When App Updates Are Available"
+        });
         self.quiet.set_visible(state.phone_quiet.get());
         for (group, row) in self.rows.borrow_mut().drain(..) {
             group.remove(&row);

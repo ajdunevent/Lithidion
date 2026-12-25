@@ -13,6 +13,8 @@ mod notifications_page;
 mod phone_data;
 mod preferences;
 mod profiles;
+#[cfg(test)]
+mod readme_shots;
 mod screenshots;
 mod setup_page;
 mod state;
@@ -228,7 +230,17 @@ pub fn build_window(
         if name == "health" {
             health.set_nav(&nav);
         }
-        stack.add_titled_with_icon(&nav, Some(name), title, icon);
+        let tab_page = stack.add_titled_with_icon(&nav, Some(name), title, icon);
+        if name == "apps" {
+            let (state, tab_page) = (state.clone(), tab_page.clone());
+            let badge = move || {
+                let n = state.app_updates.borrow().len() as u32;
+                tab_page.set_badge_number(n);
+                tab_page.set_needs_attention(n > 0);
+            };
+            badge();
+            updaters.push(Box::new(badge));
+        }
         headers.push(h);
     }
     {
@@ -287,7 +299,16 @@ pub fn build_window(
     window.add_breakpoint(wide);
 
     {
+        let state = state.clone();
+        window.connect_is_active_notify(move |w| {
+            if w.is_active() {
+                state.send(Command::WindowOpened);
+            }
+        });
+    }
+    {
         let (state, toasts, updaters, root) = (state.clone(), toasts.clone(), updaters.clone(), root.clone());
+        let (stack, window) = (stack.clone(), window.clone());
         glib::spawn_future_local(async move {
             while let Ok(e) = events.recv().await {
                 state.apply(&e);
@@ -315,7 +336,11 @@ pub fn build_window(
                         });
                         toasts.add_toast(toast);
                     }
-                    Event::Watches { .. } | Event::Link(_) | Event::Battery(_) => {
+                    Event::Show(tab) => {
+                        stack.set_visible_child_name(tab);
+                        window.present();
+                    }
+                    Event::Watches { .. } | Event::Link(_) | Event::Battery(_) | Event::AppUpdates(_) => {
                         for u in updaters.iter() {
                             u();
                         }
