@@ -323,6 +323,15 @@ pub fn set_apps_checked(store: &Store, watch: crate::store::WatchId, at: i64) ->
     store.set_setting(&format!("apps_checked:{watch}"), &at.to_string())
 }
 
+/// The app updates last found for a watch.
+pub fn app_updates(store: &Store, watch: crate::store::WatchId) -> Vec<crate::appstore::StoreApp> {
+    store.setting(&format!("app_updates:{watch}")).ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+pub fn set_app_updates(store: &Store, watch: crate::store::WatchId, updates: &[crate::appstore::StoreApp]) -> Result<()> {
+    store.set_setting(&format!("app_updates:{watch}"), &serde_json::to_string(updates)?)
+}
+
 /// The PebbleOS release last notified for a watch, so each is notified once.
 pub fn firmware_notified(store: &Store, watch: crate::store::WatchId) -> Option<String> {
     store.setting(&format!("firmware_notified:{watch}")).ok().flatten()

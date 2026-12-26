@@ -179,27 +179,116 @@ impl Service {
     async fn event(emitter: &SignalEmitter<'_>, seq: u64, payload: Vec<u8>) -> zbus::Result<()>;
 }
 
-/// Serves the backend on the session bus until asked to quit or the backend stops. Fails if
-/// another service already owns the name.
-pub async fn serve(commands: async_channel::Sender<Command>, events: async_channel::Receiver<Event>) -> anyhow::Result<()> {
+/// Claims the bus name. `after_update`: waits in the queue for the service being replaced to let
+/// go of it.
+async fn claim(conn: &zbus::Connection, after_update: bool) -> anyhow::Result<()> {
+    use futures::StreamExt;
+    use zbus::fdo::{RequestNameFlags, RequestNameReply};
+    let dbus = fdo::DBusProxy::new(conn).await?;
+    let mut acquired = dbus.receive_name_acquired().await?;
+    let flags = if after_update { enumflags2::BitFlags::empty() } else { RequestNameFlags::DoNotQueue.into() };
+    match conn.request_name_with_flags(BUS_NAME, flags).await? {
+        RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner => Ok(()),
+        RequestNameReply::Exists => anyhow::bail!("another service is running"),
+        RequestNameReply::InQueue => {
+            let wait = async {
+                while let Some(signal) = acquired.next().await {
+                    if signal.args().is_ok_and(|a| a.name.as_str() == BUS_NAME) {
+                        return true;
+                    }
+                }
+                false
+            };
+            let limit = async_io::Timer::after(Duration::from_secs(30));
+            match future::select(Box::pin(wait), Box::pin(limit)).await {
+                future::Either::Left((true, _)) => Ok(()),
+                _ => {
+                    let _ = conn.release_name(BUS_NAME).await;
+                    anyhow::bail!("the previous service did not stop")
+                }
+            }
+        }
+    }
+}
+
+/// Fires once `/app/.updated` is there, through a file monitor that has to be kept.
+fn watch_for_update(found: async_channel::Sender<()>) -> Option<gio::FileMonitor> {
+    use gio::prelude::*;
+    let file = gio::File::for_path(crate::update::UPDATED);
+    let monitor = match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!(error = %e, "updates cannot be watched for");
+            return None;
+        }
+    };
+    let check = move || {
+        if std::path::Path::new(crate::update::UPDATED).exists() {
+            let _ = found.try_send(());
+        }
+    };
+    monitor.connect_changed({
+        let check = check.clone();
+        move |_, _, _, _| check()
+    });
+    // Made before the monitor started.
+    check();
+    Some(monitor)
+}
+
+/// Serves the backend on the session bus until asked to quit, the backend stops, or a newer
+/// installed version takes over. `start` is called with the backend's channels once the name is
+/// claimed. Fails if another service owns the name.
+pub async fn serve(
+    start: impl FnOnce(async_channel::Receiver<Command>, async_channel::Sender<Event>),
+    after_update: bool,
+) -> anyhow::Result<()> {
+    let (commands, cmd_rx) = async_channel::unbounded();
+    let (evt_tx, events) = async_channel::unbounded();
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let (quit_tx, quit_rx) = async_channel::bounded(1);
     let service = Service { snapshot: snapshot.clone(), commands: commands.clone(), quit: quit_tx };
-    let conn = zbus::connection::Builder::session()?.serve_at(PATH, service)?.name(BUS_NAME)?.build().await?;
+    let conn = zbus::connection::Builder::session()?.serve_at(PATH, service)?.build().await?;
+    claim(&conn, after_update).await?;
+    start(cmd_rx, evt_tx);
     let iface = conn.object_server().interface::<_, Service>(PATH).await?;
     tracing::info!(build = BUILD, "service started");
     let mut status = Status::default();
     let (status_tx, status_rx) = async_channel::unbounded();
+    let (updated_tx, updated_rx) = async_channel::bounded(1);
+    let mut _monitor = None;
     if ashpd::is_sandboxed() {
         let _ = status_tx.try_send(status.message());
         glib::spawn_future_local(show_status(status_rx));
+        _monitor = watch_for_update(updated_tx.clone());
     }
+    let restart_asked = std::rc::Rc::new(std::cell::Cell::new(false));
     loop {
         let next = events.recv().fuse();
         let quit = quit_rx.recv().fuse();
-        pin_mut!(next, quit);
-        match future::select(next, quit).await {
-            future::Either::Left((Ok(e), _)) => {
+        let updated = updated_rx.recv().fuse();
+        pin_mut!(next, quit, updated);
+        let restarting = match future::select(future::select(next, quit), updated).await {
+            future::Either::Left((future::Either::Left((Ok(Event::ReadyToRestart), _)), _)) => {
+                if quit_rx.try_recv().is_ok() {
+                    false
+                } else {
+                    tracing::info!("restarting as the newer version");
+                    match crate::update::spawn_latest(&["lithidion-service", "--replace"]).await {
+                        Ok(()) => true,
+                        Err(e) => {
+                            tracing::warn!(error = format!("{e:#}"), "the newer version did not start");
+                            let updated = updated_tx.clone();
+                            glib::timeout_add_seconds_local_once(3600, move || {
+                                let _ = updated.try_send(());
+                            });
+                            restart_asked.set(false);
+                            continue;
+                        }
+                    }
+                }
+            }
+            future::Either::Left((future::Either::Left((Ok(e), _)), _)) => {
                 if let Some(message) = status.update(&e) {
                     let _ = status_tx.try_send(message);
                 }
@@ -212,17 +301,34 @@ pub async fn serve(commands: async_channel::Sender<Command>, events: async_chann
                 if let Err(e) = Service::event(iface.signal_emitter(), seq, payload).await {
                     tracing::warn!(error = %e, "event not sent");
                 }
+                continue;
             }
-            future::Either::Left((Err(_), _)) => break,
+            future::Either::Left((future::Either::Left((Err(_), _)), _)) => break,
+            future::Either::Left((future::Either::Right(_), _)) => false,
             future::Either::Right(_) => {
-                tracing::info!("quitting");
-                let _ = commands.send(Command::Shutdown).await;
-                // Time for the watch connection to close cleanly.
-                let drained = async { while events.recv().await.is_ok() {} };
-                let _ = future::select(Box::pin(drained), Box::pin(async_io::Timer::after(Duration::from_secs(3)))).await;
-                break;
+                if !restart_asked.replace(true) {
+                    // Flatpak is still finishing the update.
+                    let (commands, asked) = (commands.clone(), restart_asked.clone());
+                    glib::timeout_add_seconds_local_once(5, move || {
+                        if std::path::Path::new(crate::update::UPDATED).exists() {
+                            tracing::info!("a newer version is installed");
+                            let _ = commands.try_send(Command::RestartWhenIdle);
+                        } else {
+                            asked.set(false);
+                        }
+                    });
+                }
+                continue;
             }
+        };
+        if !restarting {
+            tracing::info!("quitting");
         }
+        let _ = commands.send(Command::Shutdown).await;
+        // Time for the watch connection to close cleanly.
+        let drained = async { while events.recv().await.is_ok() {} };
+        let _ = future::select(Box::pin(drained), Box::pin(async_io::Timer::after(Duration::from_secs(3)))).await;
+        break;
     }
     Ok(())
 }

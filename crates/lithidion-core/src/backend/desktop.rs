@@ -191,7 +191,9 @@ pub async fn notifications(tx: UnboundedSender<PhoneEvent>) -> Result<()> {
             Ok(o) => o.to_string(),
             Err(_) => {
                 tracing::info!("no notification server yet");
-                owner_changes.next().await;
+                if owner_changes.next().await.is_none() {
+                    return Err(anyhow!("the session bus closed"));
+                }
                 continue;
             }
         };
@@ -217,7 +219,10 @@ pub async fn notifications(tx: UnboundedSender<PhoneEvent>) -> Result<()> {
                     Some(Err(e)) => return Err(e.into()),
                     None => return Err(anyhow!("the monitor connection closed")),
                 },
-                _ = owner_changes.next() => break,
+                change = owner_changes.next() => match change {
+                    Some(_) => break,
+                    None => return Err(anyhow!("the session bus closed")),
+                },
             };
             let header = msg.header();
             match msg.message_type() {

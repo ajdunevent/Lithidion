@@ -26,13 +26,21 @@ fn main() -> std::process::ExitCode {
     host::detect();
     tracing::info!(zone = %backend::time_zone(), "time zone");
 
-    let (commands, events) = backend::spawn(database_path());
+    let after_update = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => false,
+        [flag] if flag == "--replace" => true,
+        _ => {
+            eprintln!("Usage: lithidion-service [--replace]\n\n  --replace  wait for the running service to stop, then take over");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
     let main = glib::MainLoop::new(None, false);
     let failed = std::rc::Rc::new(std::cell::Cell::new(false));
     {
         let (main, failed) = (main.clone(), failed.clone());
         glib::MainContext::default().spawn_local(async move {
-            if let Err(e) = service::serve(commands, events).await {
+            let start = |commands, events| backend::spawn(database_path(), commands, events);
+            if let Err(e) = service::serve(start, after_update).await {
                 tracing::error!(error = format!("{e:#}"), "cannot serve on the session bus");
                 failed.set(true);
             }

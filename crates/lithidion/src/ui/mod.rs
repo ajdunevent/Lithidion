@@ -159,6 +159,36 @@ fn main_menu() -> gio::Menu {
     menu
 }
 
+/// Covers the window once the service is from a newer version than it.
+fn outdated_page() -> adw::ToolbarView {
+    let reopen = gtk::Button::builder().label("Reopen").halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
+    let status = adw::StatusPage::builder()
+        .icon_name(crate::APP_ID)
+        .title("Lithidion Was Updated")
+        .description("Reopen Lithidion to use the new version.")
+        .child(&reopen)
+        .vexpand(true)
+        .build();
+    {
+        let status = status.clone();
+        reopen.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            let (b, status) = (b.clone(), status.clone());
+            glib::spawn_future_local(async move {
+                if let Err(e) = crate::client::reopen().await {
+                    tracing::warn!(error = format!("{e:#}"), "cannot reopen");
+                    status.set_description(Some(&glib::markup_escape_text(&state::sentence(&format!("{e:#}")))));
+                    b.set_sensitive(true);
+                }
+            });
+        });
+    }
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+    view.set_content(Some(&status));
+    view
+}
+
 pub fn build_window(
     app: &adw::Application,
     commands: async_channel::Sender<Command>,
@@ -280,6 +310,7 @@ pub fn build_window(
     let chooser = profiles::chooser(&state, &chooser_menu(), show_main);
     root.add_named(&outer, Some("main"));
     root.add_named(&chooser, Some("profiles"));
+    root.add_named(&outdated_page(), Some("outdated"));
     let choose_at_start = state.pref(|p| p.launch_with_chooser);
     root.set_visible_child_name(if choose_at_start { "profiles" } else { "main" });
     toasts.set_child(Some(&root));
@@ -313,6 +344,7 @@ pub fn build_window(
             while let Ok(e) = events.recv().await {
                 state.apply(&e);
                 match &e {
+                    Event::Outdated => root.set_visible_child_name("outdated"),
                     Event::Toast(t) => toasts.add_toast(adw::Toast::new(&glib::markup_escape_text(t))),
                     Event::Error(t) => toasts.add_toast(adw::Toast::builder().title(glib::markup_escape_text(t)).timeout(8).build()),
                     Event::Dictation(crate::backend::dictation::State::Failed(why)) if !state.preferences_open.get() => {

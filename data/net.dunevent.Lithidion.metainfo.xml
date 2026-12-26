@@ -68,6 +68,16 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.2.1" date="2026-12-26">
+      <description>
+        <p>Updates to Lithidion itself now go smoothly.</p>
+        <ul>
+          <li>The background service moves to a newly installed version by itself once nothing is in progress, keeping your watch connected</li>
+          <li>A window left open from before an update offers to reopen as the new version</li>
+          <li>Found app updates are kept when Lithidion restarts</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-25">
       <description>
         <p>Updates for PebbleOS and your watch's apps now come to you.</p>

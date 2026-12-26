@@ -36,9 +36,37 @@ are the backend's own (`backend::Command`, `backend::Event`), as JSON:
 | signal `Event(t seq, ay)` | Each event, numbered |
 
 A window subscribes to `Event` before saying hello and drops events numbered at or below the
-snapshot's. The build changes whenever `lithidion-core` or `pebble-protocol` does; a window from
-another build quits the service and starts its own. Closing the window leaves the service running
-unless Run in Background is off; Quit stops both.
+snapshot's. The build (`{version}-{build time in hex}`) changes whenever `lithidion-core` or
+`pebble-protocol` does. Builds are compared by version, part by part, then by build time
+(`update::compare`); one that cannot be read is older. On every hello, the first and each after a
+change of owner:
+
+- an older service is quit and started again, once per window run, as the bus may start an older
+  one again;
+- a newer service is left alone: the window sends it nothing more, covers itself with "Lithidion
+  Was Updated", and its Reopen starts the installed version (`lithidion --gapplication-replace`,
+  through the Flatpak portal's `Spawn` with the latest-version flag), which takes over the
+  application ID.
+
+Closing the window leaves the service running unless Run in Background is off; Quit stops both,
+whichever version the service is.
+
+The service claims its name before starting the backend, so a second one never reaches the watch.
+
+### Updating itself
+
+Under Flatpak the service watches for `/app/.updated`, which Flatpak makes in the running
+version's `/app` once a newer version is installed. Five seconds after it appears (Flatpak is
+still finishing), the backend is asked for a restart (`Command::RestartWhenIdle`). Once nothing
+has been in progress for two seconds (a firmware update, an app download, an app, calendar,
+weather, or health sync, a call the watch knows of, adding a watch, or a speech model download),
+it answers with `Event::ReadyToRestart`. The service then starts `lithidion-service --replace`
+through the portal (latest version), closes the watch connection, and exits; the new one waits in
+the bus queue for the name (up to 30 s) and only then starts its backend. A Quit before the
+restart cancels it, and a failed start is tried again an hour later.
+
+Settings and the database are on disk, as are the app updates found (`app_updates:{watch}`).
+Notifications from before a restart can no longer be replaced or closed by the new service.
 
 Under Flatpak the service sets its status in the Background portal (version 2 and later) from the
 connection and firmware updates, for the desktop's list of background apps.

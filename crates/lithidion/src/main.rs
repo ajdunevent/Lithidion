@@ -2,18 +2,19 @@ mod autostart;
 mod client;
 mod ui;
 
-use lithidion_core::{appstore, backend, host, net, settings, store, units, APP_ID};
 #[cfg(test)]
 use lithidion_core::pkjs;
+use lithidion_core::{appstore, backend, host, net, settings, store, units, APP_ID};
 
 use adw::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const USAGE: &str = "\
-Usage: lithidion [--hidden]
+Usage: lithidion [--hidden | --gapplication-replace]
 
-  --hidden  start the background service without a window";
+  --hidden                 start the background service without a window
+  --gapplication-replace   take over from a running window, as when reopened after an update";
 
 /// Distrobox leaves the host's system bus, where BlueZ lives, out of the container; it stays
 /// reachable under `/run/host`. Has to run before any other thread starts.
@@ -43,9 +44,10 @@ fn main() -> glib::ExitCode {
     tracing::info!(zone = %backend::time_zone(), "time zone");
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let hidden = match args.as_slice() {
-        [] => false,
-        [flag] if flag == "--hidden" => true,
+    let (hidden, replace) = match args.as_slice() {
+        [] => (false, false),
+        [flag] if flag == "--hidden" => (true, false),
+        [flag] if flag == "--gapplication-replace" => (false, true),
         _ => {
             eprintln!("{USAGE}");
             return glib::ExitCode::FAILURE;
@@ -62,7 +64,7 @@ fn main() -> glib::ExitCode {
     };
     net::set_runtime(rt.handle().clone());
 
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::ALLOW_REPLACEMENT).build();
     let window: Rc<RefCell<Option<adw::ApplicationWindow>>> = Rc::default();
     let starting = Rc::new(Cell::new(false));
     app.connect_activate(move |app| {
@@ -100,5 +102,9 @@ fn main() -> glib::ExitCode {
         });
     });
     // GTK would otherwise parse leftover arguments as files to open.
-    app.run_with_args(&[] as &[&str])
+    if replace {
+        app.run_with_args(&["lithidion", "--gapplication-replace"])
+    } else {
+        app.run_with_args(&[] as &[&str])
+    }
 }

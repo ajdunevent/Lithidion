@@ -7,6 +7,7 @@ pub mod service;
 pub mod settings;
 pub mod store;
 pub mod units;
+pub mod update;
 
 pub const APP_ID: &str = "net.dunevent.Lithidion";
 

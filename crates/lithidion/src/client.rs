@@ -4,13 +4,35 @@ use crate::backend::{Command, Event};
 use anyhow::{anyhow, bail, Context, Result};
 use futures::{future, StreamExt};
 use lithidion_core::service::{self, BUILD, BUS_NAME, INTERFACE, PATH};
-use std::cell::RefCell;
+use lithidion_core::update;
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::time::Duration;
 
 thread_local! {
     static PROXY: RefCell<Option<zbus::Proxy<'static>>> = const { RefCell::new(None) };
     /// The window stopped the service itself, so it is not started again.
-    static QUITTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static QUITTING: Cell<bool> = const { Cell::new(false) };
+    /// The service is from a newer version: nothing more is sent to it or taken from it.
+    static OUTDATED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn outdated() -> bool {
+    OUTDATED.with(|o| o.get())
+}
+
+/// Opens the newly installed version in place of this one.
+pub async fn reopen() -> Result<()> {
+    if ashpd::is_sandboxed() {
+        update::spawn_latest(&["lithidion", "--gapplication-replace"]).await
+    } else {
+        let exe = std::env::current_exe().context("cannot find this program")?;
+        std::process::Command::new(&exe)
+            .arg("--gapplication-replace")
+            .spawn()
+            .with_context(|| format!("cannot start {}", exe.display()))?;
+        Ok(())
+    }
 }
 
 pub struct Connected {
@@ -69,7 +91,7 @@ async fn start(proxy: &zbus::Proxy<'static>) -> Result<Hello> {
     bail!("the service did not start")
 }
 
-/// Connects to the service, replacing it if it is from another build.
+/// Connects to the service, replacing it if it is from an older build.
 pub async fn connect() -> Result<Connected> {
     let conn = zbus::Connection::session().await.context("no session bus")?;
     let proxy: zbus::Proxy<'static> = zbus::Proxy::new(&conn, BUS_NAME, PATH, INTERFACE).await?;
@@ -77,24 +99,39 @@ pub async fn connect() -> Result<Connected> {
     let mut signals = proxy.receive_signal("Event").await?;
     let mut owners = proxy.receive_owner_changed().await?;
     let (mut build, mut seq, mut snapshot) = start(&proxy).await?;
-    if build != BUILD {
-        tracing::info!(service = build, window = BUILD, "replacing a service from another build");
+    if update::compare(&build, BUILD) == Ordering::Less {
+        tracing::info!(service = build, window = BUILD, "replacing a service from an older build");
         let _: zbus::Result<()> = proxy.call("Quit", &()).await;
         until_gone(&conn, Duration::from_secs(5)).await;
         (build, seq, snapshot) = start(&proxy).await?;
-        if build != BUILD {
-            return Err(anyhow!("the service is from another build ({build})"));
+        if update::compare(&build, BUILD) == Ordering::Less {
+            return Err(anyhow!("the service is from an older build ({build})"));
         }
     }
-    let snapshot = decode_snapshot(&snapshot);
-
     let (evt_tx, evt_rx) = async_channel::unbounded();
+    let snapshot = if update::compare(&build, BUILD) == Ordering::Greater {
+        tracing::info!(service = build, window = BUILD, "the service is from a newer version");
+        OUTDATED.with(|o| o.set(true));
+        let _ = evt_tx.try_send(Event::Outdated);
+        Vec::new()
+    } else {
+        decode_snapshot(&snapshot)
+    };
+
     let (cmd_tx, cmd_rx) = async_channel::unbounded::<Command>();
     {
         let proxy = proxy.clone();
         glib::spawn_future_local(async move {
+            let mut replaced = false;
             loop {
-                match future::select(signals.next(), owners.next()).await {
+                let next = future::select(signals.next(), owners.next()).await;
+                if outdated() {
+                    match next {
+                        future::Either::Left((Some(_), _)) | future::Either::Right((Some(_), _)) => continue,
+                        _ => return,
+                    }
+                }
+                match next {
                     future::Either::Left((Some(msg), _)) => {
                         let Ok((n, payload)) = msg.body().deserialize::<(u64, Vec<u8>)>() else { continue };
                         if n <= seq {
@@ -113,12 +150,28 @@ pub async fn connect() -> Result<Connected> {
                     // A new service (after a crash, or a quit from elsewhere): start over from
                     // its snapshot.
                     future::Either::Right((Some(Some(_)), _)) => match hello(&proxy).await {
-                        Ok((_, n, events)) => {
-                            seq = n;
-                            for e in decode_snapshot(&events) {
-                                let _ = evt_tx.send(e).await;
+                        Ok((build, n, events)) => match update::compare(&build, BUILD) {
+                            Ordering::Greater => {
+                                tracing::info!(service = build, window = BUILD, "the service is from a newer version");
+                                OUTDATED.with(|o| o.set(true));
+                                let _ = evt_tx.send(Event::Outdated).await;
                             }
-                        }
+                            // Once only: an older one could be what the bus starts.
+                            Ordering::Less if !replaced => {
+                                replaced = true;
+                                tracing::info!(service = build, window = BUILD, "replacing a service from an older build");
+                                let _: zbus::Result<()> = proxy.call("Quit", &()).await;
+                            }
+                            Ordering::Less => {
+                                let _ = evt_tx.send(Event::Error(format!("the service is from an older build ({build})"))).await;
+                            }
+                            Ordering::Equal => {
+                                seq = n;
+                                for e in decode_snapshot(&events) {
+                                    let _ = evt_tx.send(e).await;
+                                }
+                            }
+                        },
                         Err(e) => tracing::warn!(error = %e, "the new service did not answer"),
                     },
                     future::Either::Right((Some(None), _)) => {
@@ -141,6 +194,9 @@ pub async fn connect() -> Result<Connected> {
         let proxy = proxy.clone();
         glib::spawn_future_local(async move {
             while let Ok(c) = cmd_rx.recv().await {
+                if outdated() {
+                    continue;
+                }
                 let r: zbus::Result<()> = proxy.call("Command", &(service::encode(&c),)).await;
                 if let Err(e) = r {
                     tracing::warn!(error = %e, "command not delivered");

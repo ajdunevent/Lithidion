@@ -50,7 +50,7 @@ use pebble_protocol::system::{self, Reset};
 use session::{Unprompted, WatchInfo};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -137,6 +137,8 @@ pub enum Command {
     UpdateAllApps,
     /// A window opened: its notifications are taken down, and a stale update check is run.
     WindowOpened,
+    /// A newer version is installed: `Event::ReadyToRestart` follows once nothing is in progress.
+    RestartWhenIdle,
     Shutdown,
 }
 
@@ -287,17 +289,20 @@ pub enum Event {
     AppUpdates(Vec<crate::appstore::StoreApp>),
     /// A notification was clicked: the window shows this tab.
     Show(String),
+    /// Nothing is in progress for a restart into the newer version.
+    ReadyToRestart,
+    /// From the window's own connection: the service is from a newer version than the window.
+    Outdated,
 }
 
-pub fn spawn(db_path: PathBuf) -> (async_channel::Sender<Command>, async_channel::Receiver<Event>) {
-    let (cmd_tx, cmd_rx) = async_channel::unbounded();
-    let (evt_tx, evt_rx) = async_channel::unbounded();
+/// Runs the backend on a thread of its own.
+pub fn spawn(db_path: PathBuf, cmd_rx: async_channel::Receiver<Command>, evt_tx: async_channel::Sender<Event>) {
     // Built here so the UI can use it for the app store from the start.
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {
             let _ = evt_tx.send_blocking(Event::Error(format!("cannot start the Bluetooth thread: {e}")));
-            return (cmd_tx, evt_rx);
+            return;
         }
     };
     crate::net::set_runtime(rt.handle().clone());
@@ -311,7 +316,22 @@ pub fn spawn(db_path: PathBuf) -> (async_channel::Sender<Command>, async_channel
             }
         });
     });
-    (cmd_tx, evt_rx)
+}
+
+/// Counts work in progress while held.
+struct Working(Arc<AtomicUsize>);
+
+impl Working {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count.clone())
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Messages from a supervisor to the backend loop.
@@ -426,6 +446,10 @@ struct Backend {
     found: Vec<bluetooth::Found>,
     /// Shared with the supervisor: an install must not be interrupted.
     updating: Arc<AtomicBool>,
+    /// App downloads and syncs with the watch in progress.
+    work: Arc<AtomicUsize>,
+    /// A newer version is installed; set until a restart is safe.
+    restart: bool,
     /// Set while the active watch is connected and can take apps.
     apps_online: Arc<AtomicBool>,
     /// The phone is silent or in Do Not Disturb.
@@ -494,6 +518,8 @@ impl Backend {
             scan: None,
             found: Vec::new(),
             updating: Arc::default(),
+            work: Arc::default(),
+            restart: false,
             apps_online: Arc::default(),
             quiet: false,
             sent: notify::Sent::default(),
@@ -584,6 +610,15 @@ impl Backend {
         }
     }
 
+    /// Nothing is in progress that a restart would cut off.
+    fn idle(&self) -> bool {
+        !self.updating.load(Ordering::Relaxed)
+            && self.work.load(Ordering::Relaxed) == 0
+            && self.calls.is_empty()
+            && self.adding.is_none()
+            && self.dictation_download.is_none()
+    }
+
     fn install_found_updates(&mut self, background: bool) {
         for app in self.app_updates.1.clone() {
             self.install(AppSource::Store(Box::new(app)), background);
@@ -650,12 +685,24 @@ impl Backend {
         };
         let list: Vec<WatchApp> = list.into_iter().filter(|a| a.state != OnWatch::ToDelete).collect();
         let installed: Vec<crate::store::App> = list.iter().map(|a| a.app.clone()).collect();
-        let updates = if self.app_updates.0 == active { updates::still_newer(&self.app_updates.1, &installed) } else { Vec::new() };
+        let found = match active {
+            _ if self.app_updates.0 == active => self.app_updates.1.clone(),
+            Some(id) => settings::app_updates(&self.db(), id),
+            None => Vec::new(),
+        };
+        let updates = updates::still_newer(&found, &installed);
         self.emit(Event::Apps(list));
         if updates != self.app_updates.1 || self.app_updates.0 != active {
-            self.app_updates = (active, updates.clone());
-            self.emit(Event::AppUpdates(updates));
+            self.set_app_updates(active, updates);
         }
+    }
+
+    fn set_app_updates(&mut self, watch: Option<WatchId>, updates: Vec<crate::appstore::StoreApp>) {
+        if let Some(id) = watch {
+            let _ = settings::set_app_updates(&self.db(), id, &updates);
+        }
+        self.app_updates = (watch, updates.clone());
+        self.emit(Event::AppUpdates(updates));
     }
 
     fn watch_name(&self, id: WatchId) -> String {
@@ -708,8 +755,9 @@ impl Backend {
         };
         let platform =
             self.db().watch(watch).ok().flatten().and_then(|w| w.hardware).and_then(|h| HardwarePlatform::from_number(h).app_platform);
-        let (db, events, internal) = (self.store.clone(), self.events.clone(), self.internal_tx.clone());
+        let (db, events, internal, working) = (self.store.clone(), self.events.clone(), self.internal_tx.clone(), Working::new(&self.work));
         tokio::spawn(async move {
+            let _working = working;
             let (result, uuid) = match source {
                 AppSource::Store(app) => {
                     let uuid = app.uuid;
@@ -1000,8 +1048,20 @@ impl Backend {
         let mut update_tick = tokio::time::interval_at(Instant::now() + Duration::from_secs(3600), Duration::from_secs(3600));
         let mut calendar_tick = tokio::time::interval_at(Instant::now() + Duration::from_secs(900), Duration::from_secs(900));
         let mut weather_tick = tokio::time::interval_at(Instant::now() + Duration::from_secs(1800), Duration::from_secs(1800));
+        let mut idle_tick = tokio::time::interval(Duration::from_secs(1));
+        let mut idle_since: Option<Instant> = None;
         loop {
             tokio::select! {
+                // Idle for a while, as a download is followed by its sync with the watch.
+                _ = idle_tick.tick(), if self.restart => {
+                    if !self.idle() {
+                        idle_since = None;
+                    } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2) {
+                        idle_since = None;
+                        self.restart = false;
+                        self.emit(Event::ReadyToRestart);
+                    }
+                }
                 _ = calendar_tick.tick() => self.control(Control::SyncCalendar),
                 _ = weather_tick.tick() => self.control(Control::SyncWeather),
                 _ = update_tick.tick() => self.check_app_updates(false),
@@ -1326,6 +1386,7 @@ impl Backend {
                     self.control(Control::SendAppOrder);
                 }
             }
+            Command::RestartWhenIdle => self.restart = true,
             Command::Shutdown => {}
         }
     }
@@ -1408,8 +1469,7 @@ impl Backend {
                 if self.active_id() != Some(watch) {
                     return;
                 }
-                self.app_updates = (Some(watch), found.clone());
-                self.emit(Event::AppUpdates(found.clone()));
+                self.set_app_updates(Some(watch), found.clone());
                 if settings::auto_update_apps(&self.db()) {
                     self.install_found_updates(true);
                 } else if settings::notify_app_updates(&self.db()) {
@@ -1643,6 +1703,7 @@ impl Backend {
                 releases: self.releases.clone(),
                 fresh_firmware: AtomicBool::new(std::mem::take(&mut self.fresh_firmware) || self.adding == Some(address)),
                 updating: self.updating.clone(),
+                work: self.work.clone(),
                 store: self.store.clone(),
                 apps_online: self.apps_online.clone(),
                 phone_data_lock: Arc::default(),
@@ -1752,6 +1813,7 @@ struct Ctx {
     fresh_firmware: AtomicBool,
     /// Set while firmware is being downloaded or installed, or while the watch restarts after it.
     updating: Arc<AtomicBool>,
+    work: Arc<AtomicUsize>,
     store: apps::Db,
     apps_online: Arc<AtomicBool>,
     /// One calendar or weather sync at a time.
@@ -2513,8 +2575,9 @@ impl<T> Drop for Task<T> {
 
 /// Sends the calendar and the weather, one sync of each at a time.
 fn spawn_phone_data(ctx: &Ctx, protocol: &session::Protocol, watch: WatchId, calendar: bool, weather: bool, weather_v4: bool) {
-    let (protocol, db, lock) = (protocol.clone(), ctx.store.clone(), ctx.phone_data_lock.clone());
+    let (protocol, db, lock, working) = (protocol.clone(), ctx.store.clone(), ctx.phone_data_lock.clone(), Working::new(&ctx.work));
     tokio::spawn(async move {
+        let _working = working;
         let _guard = lock.lock().await;
         if calendar {
             if let Err(e) = phonedata::sync_calendar(&protocol, &db, watch).await {
@@ -2530,8 +2593,9 @@ fn spawn_phone_data(ctx: &Ctx, protocol: &session::Protocol, watch: WatchId, cal
 }
 
 fn spawn_health(ctx: &Ctx, protocol: &session::Protocol, watch: health::Watch, settings: bool, stats: bool) {
-    let (protocol, db, lock) = (protocol.clone(), ctx.store.clone(), ctx.phone_data_lock.clone());
+    let (protocol, db, lock, working) = (protocol.clone(), ctx.store.clone(), ctx.phone_data_lock.clone(), Working::new(&ctx.work));
     tokio::spawn(async move {
+        let _working = working;
         let _guard = lock.lock().await;
         if settings {
             if let Err(e) = health::sync_settings(&protocol, &db, watch).await {
@@ -2553,8 +2617,11 @@ fn start_sync(
     platform: AppPlatform,
     takeover: bool,
 ) -> Task<Result<apps::Synced>> {
-    let (protocol, db) = (protocol.clone(), ctx.store.clone());
-    Task(tokio::spawn(async move { apps::sync(&protocol, &db, watch, platform, takeover).await }))
+    let (protocol, db, working) = (protocol.clone(), ctx.store.clone(), Working::new(&ctx.work));
+    Task(tokio::spawn(async move {
+        let _working = working;
+        apps::sync(&protocol, &db, watch, platform, takeover).await
+    }))
 }
 
 fn start_fetch(
@@ -2564,8 +2631,9 @@ fn start_fetch(
     platform: AppPlatform,
     request: pebble_protocol::apps::FetchRequest,
 ) -> Task<(uuid::Uuid, Result<()>)> {
-    let (protocol, db, events) = (protocol.clone(), ctx.store.clone(), ctx.events.clone());
+    let (protocol, db, events, working) = (protocol.clone(), ctx.store.clone(), ctx.events.clone(), Working::new(&ctx.work));
     Task(tokio::spawn(async move {
+        let _working = working;
         let uuid = request.uuid;
         let mut last = -1.0;
         let progress = |f: f64| {
@@ -2783,7 +2851,9 @@ mod profile_flow {
         let _ = std::fs::create_dir_all(&dir);
         let db = dir.join("test.db");
         let _ = std::fs::remove_file(&db);
-        let (tx, rx) = spawn(db.clone());
+        let (tx, cmd_rx) = async_channel::unbounded();
+        let (evt_tx, rx) = async_channel::unbounded();
+        spawn(db.clone(), cmd_rx, evt_tx);
         tx.send_blocking(Command::AddProfile("AJ".into(), crate::settings::HealthSettings::default())).unwrap();
         let end = std::time::Instant::now() + Duration::from_secs(8);
         let (mut active, mut health) = (None, false);
