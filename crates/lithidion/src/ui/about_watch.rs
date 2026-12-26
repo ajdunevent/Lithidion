@@ -57,7 +57,7 @@ fn name_editor(state: &Rc<State>, watch: &crate::store::Watch, name: &str) -> (a
             editing.set(true);
             stack.set_visible_child_name("entry");
             b.set_icon_name("lithidion-check-symbolic");
-            b.set_tooltip_text(Some("Save Name"));
+            b.set_tooltip_text(Some("Save name"));
             entry.grab_focus();
         });
     }
@@ -68,7 +68,7 @@ fn name_editor(state: &Rc<State>, watch: &crate::store::Watch, name: &str) -> (a
 pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let Some(watch) = state.active_watch() else { return };
     let name = state.display_name(&watch);
-    let dialog = adw::Dialog::builder().title("About This Watch").content_width(420).content_height(600).build();
+    let dialog = adw::Dialog::builder().title("About this watch").content_width(420).content_height(600).build();
     let page = adw::PreferencesPage::new();
 
     page.add(&name_editor(state, &watch, &name).0);
@@ -78,9 +78,9 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
         about.add(&row("Finish", finish));
     }
     if let Some(serial) = &watch.serial {
-        about.add(&row("Serial Number", serial));
+        about.add(&row("Serial number", serial));
     }
-    about.add(&row("Bluetooth Address", &watch.address));
+    about.add(&row("Bluetooth address", &watch.address));
     if let Some(h) = watch.hardware {
         let hw = HardwarePlatform::from_number(h);
         let platform = hw.app_platform.map(|p| format!(" · {} apps", p.codename())).unwrap_or_default();
@@ -95,7 +95,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
         firmware.add(&row("PebbleOS", &format!("{}{slot}", fw.trim_start_matches('v'))));
     }
     firmware
-        .add(&row("Recovery Firmware", watch.recovery_firmware.as_deref().map(|r| r.trim_start_matches('v')).unwrap_or("None installed")));
+        .add(&row("Recovery firmware", watch.recovery_firmware.as_deref().map(|r| r.trim_start_matches('v')).unwrap_or("None installed")));
     if let Some(board) = &watch.board {
         firmware.add(&row("Board", board));
     }
@@ -105,7 +105,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     page.add(&firmware);
 
     let forget =
-        gtk::Button::builder().label("Forget This Watch").halign(gtk::Align::Center).css_classes(["pill", "destructive-action"]).build();
+        gtk::Button::builder().label("Forget this watch").halign(gtk::Align::Center).css_classes(["pill", "destructive-action"]).build();
     let footer = adw::PreferencesGroup::new();
     footer.add(&forget);
     page.add(&footer);
@@ -124,7 +124,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
             alert.add_responses(&[("cancel", "Cancel"), ("forget", "Forget")]);
             alert.set_response_appearance("forget", adw::ResponseAppearance::Destructive);
             if connected {
-                alert.add_response("reset", "Reset and Forget");
+                alert.add_response("reset", "Reset and forget");
                 alert.set_response_appearance("reset", adw::ResponseAppearance::Destructive);
             }
             alert.set_default_response(Some("cancel"));

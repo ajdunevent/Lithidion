@@ -323,6 +323,15 @@ pub fn set_apps_checked(store: &Store, watch: crate::store::WatchId, at: i64) ->
     store.set_setting(&format!("apps_checked:{watch}"), &at.to_string())
 }
 
+/// The update notifications posted, for the next service after a restart.
+pub fn notification_ids(store: &Store) -> crate::backend::alerts::Ids {
+    store.setting("notification_ids").ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+pub fn set_notification_ids(store: &Store, ids: &crate::backend::alerts::Ids) -> Result<()> {
+    store.set_setting("notification_ids", &serde_json::to_string(ids)?)
+}
+
 /// The app updates last found for a watch.
 pub fn app_updates(store: &Store, watch: crate::store::WatchId) -> Vec<crate::appstore::StoreApp> {
     store.setting(&format!("app_updates:{watch}")).ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()

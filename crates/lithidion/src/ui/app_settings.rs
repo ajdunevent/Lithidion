@@ -69,7 +69,7 @@ pub fn show(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, uuid: Uuid, title
         })
     };
     // WebKit's failures, which otherwise leave the page blank.
-    let failed = adw::StatusPage::builder().icon_name("lithidion-image-missing-symbolic").title("Page Not Shown").build();
+    let failed = adw::StatusPage::builder().icon_name("lithidion-image-missing-symbolic").title("Page not shown").build();
     let stack = gtk::Stack::new();
     stack.add_named(&view, Some("page"));
     stack.add_named(&failed, Some("failed"));

@@ -51,10 +51,10 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let conn = adw::PreferencesGroup::builder().title("Connection").build();
     let (state_row, state_v) = value_row("State");
     let (transport_row, transport_v) = value_row("Transport");
-    let (version_row, version_v) = value_row("PPoGATT Version");
+    let (version_row, version_v) = value_row("PPoGATT version");
     let (window_row, window_v) = value_row("Windows");
-    let (unfaithful_row, unfaithful_v) = value_row("Used With Another Device");
-    let (app_row, app_v) = value_row("Running App");
+    let (unfaithful_row, unfaithful_v) = value_row("Used with another device");
+    let (app_row, app_v) = value_row("Running app");
     for r in [&state_row, &transport_row, &version_row, &window_row, &unfaithful_row, &app_row] {
         conn.add(r);
     }
@@ -62,22 +62,22 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     page.add(&conn);
 
     let caps_group = adw::PreferencesGroup::new();
-    let caps = adw::ExpanderRow::builder().title("Watch Capabilities").build();
+    let caps = adw::ExpanderRow::builder().title("Watch capabilities").build();
     caps_group.add(&caps);
     page.add(&caps_group);
 
     let actions = adw::PreferencesGroup::builder().title("Actions").build();
     let (ping_row, ping) = action_row("Ping", "", "Ping", false);
-    let (time_row, time) = action_row("Send Time", "", "Send", false);
-    let (reboot_row, reboot) = action_row("Restart Watch", "", "Restart", true);
+    let (time_row, time) = action_row("Send time", "", "Send", false);
+    let (reboot_row, reboot) = action_row("Restart watch", "", "Restart", true);
     for r in [&ping_row, &time_row, &reboot_row] {
         actions.add(r);
     }
     page.add(&actions);
 
     let diag_group = adw::PreferencesGroup::builder().title("Diagnostics").build();
-    let (logs_row, logs) = action_row("Save Watch Logs", "", "Save…", false);
-    let (dump_row, dump) = action_row("Save Core Dump", "", "Save…", false);
+    let (logs_row, logs) = action_row("Save watch logs", "", "Save…", false);
+    let (dump_row, dump) = action_row("Save core dump", "", "Save…", false);
     diag_group.add(&logs_row);
     diag_group.add(&dump_row);
     page.add(&diag_group);
@@ -85,9 +85,9 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let saving: Rc<RefCell<Vec<Diagnostic>>> = Rc::default();
 
     let fw_group = adw::PreferencesGroup::builder().title("Firmware").build();
-    let (file_row, file) = action_row("Install Firmware From File", "", "Choose…", false);
-    let (latest_prf_row, latest_prf) = action_row("Install Latest Recovery Firmware", "", "Install", true);
-    let (prf_row, prf) = action_row("Restart into Recovery Firmware", "For reinstalling PebbleOS", "Restart", true);
+    let (file_row, file) = action_row("Install firmware from file", "", "Choose…", false);
+    let (latest_prf_row, latest_prf) = action_row("Install latest recovery firmware", "", "Install", true);
+    let (prf_row, prf) = action_row("Restart into recovery firmware", "For reinstalling PebbleOS", "Restart", true);
     // What an install is doing, and how it ended.
     let progress_row = adw::ActionRow::builder().visible(false).build();
     let progress_bar = gtk::ProgressBar::builder().valign(gtk::Align::Center).width_request(96).build();
@@ -100,7 +100,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     page.add(&fw_group);
 
     let apps_group = adw::PreferencesGroup::builder().title("Apps").build();
-    let (pbw_row, pbw) = action_row("Install App From File", "", "Choose…", false);
+    let (pbw_row, pbw) = action_row("Install app from file", "", "Choose…", false);
     apps_group.add(&pbw_row);
     page.add(&apps_group);
     {
@@ -117,7 +117,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
             firmware::confirm(
                 &state,
                 b,
-                "Install Recovery Firmware?",
+                "Install recovery firmware?",
                 &format!(
                     "Lithidion downloads the newest recovery firmware from the PebbleOS releases on GitHub. It needs PebbleOS running, and replaces nothing else. {}",
                     firmware::WHAT_HAPPENS
@@ -139,7 +139,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
         let (state, d) = (state.clone(), dialog.clone());
         reboot.connect_clicked(move |_| {
             let state = state.clone();
-            confirm(&d, "Restart the Watch?", "The connection drops and comes back once the watch has started.", "Restart", move || {
+            confirm(&d, "Restart the watch?", "The connection drops and comes back once the watch has started.", "Restart", move || {
                 state.send(Command::Reboot)
             });
         });
@@ -150,7 +150,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
             let state = state.clone();
             confirm(
                 &d,
-                "Restart into Recovery Firmware?",
+                "Restart into recovery firmware?",
                 "The watch starts its recovery firmware and stays there until PebbleOS is installed again.",
                 "Restart",
                 move || state.send(Command::RebootIntoRecovery),
@@ -230,16 +230,16 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
             let shown: Option<(String, String, Option<f64>, bool)> = match &update {
                 Update::Downloading(f) => Some((format!("Downloading {what}…"), percent(*f), Some(*f), false)),
                 Update::Installing(f) => {
-                    Some((format!("Sending {what} to the Watch…"), format!("{} · Keep the watch close", percent(*f)), Some(*f), false))
+                    Some((format!("Sending {what} to the watch…"), format!("{} · Keep the watch close", percent(*f)), Some(*f), false))
                 }
                 Update::Restarting { into_recovery: true } => Some((
-                    "Restarting into Recovery Firmware…".to_string(),
+                    "Restarting into recovery firmware…".to_string(),
                     "The install continues once it has started.".to_string(),
                     None,
                     true,
                 )),
                 Update::Restarting { .. } => {
-                    Some(("The Watch Is Restarting…".to_string(), format!("{what} is put in place while it starts."), None, true))
+                    Some(("The watch is restarting…".to_string(), format!("{what} is put in place while it starts."), None, true))
                 }
                 Update::Failed(e) => {
                     restarted.set(false);
@@ -317,8 +317,8 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
 fn choose_diagnostic_file(state: &Rc<State>, button: &gtk::Button, kind: Diagnostic, saving: &Rc<RefCell<Vec<Diagnostic>>>) {
     let date = chrono::Local::now().format("%Y-%m-%d");
     let (title, name) = match kind {
-        Diagnostic::Logs => ("Save Watch Logs", format!("pebble-logs-{date}.txt")),
-        Diagnostic::CoreDump => ("Save Core Dump", format!("pebble-core-dump-{date}.bin")),
+        Diagnostic::Logs => ("Save watch logs", format!("pebble-logs-{date}.txt")),
+        Diagnostic::CoreDump => ("Save core dump", format!("pebble-core-dump-{date}.bin")),
     };
     let chooser = gtk::FileDialog::builder().title(title).accept_label("Save").initial_name(name).modal(true).build();
     let window = button.root().and_downcast::<gtk::Window>();
@@ -346,11 +346,11 @@ fn app_name(state: &State, uuid: uuid::Uuid) -> String {
 
 fn choose_pbw(state: &Rc<State>, parent: &gtk::Button) {
     let filter = gtk::FileFilter::new();
-    filter.set_name(Some("Pebble Apps"));
+    filter.set_name(Some("Pebble apps"));
     filter.add_pattern("*.pbw");
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
-    let chooser = gtk::FileDialog::builder().title("Install App").accept_label("Install").filters(&filters).modal(true).build();
+    let chooser = gtk::FileDialog::builder().title("Install app").accept_label("Install").filters(&filters).modal(true).build();
     let window = parent.root().and_downcast::<gtk::Window>();
     let state = state.clone();
     chooser.open(window.as_ref(), gio::Cancellable::NONE, move |result| {

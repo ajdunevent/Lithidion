@@ -346,7 +346,7 @@ fn text_sizes(b: &Binder, same_as_system: bool) -> Vec<(u32, &'static str)> {
     let offset = b.platform.map(watchprefs::text_size_offset).unwrap_or(0) as u32;
     let mut sizes = vec![(offset, "Smaller"), (1 + offset, "Default"), (2 + offset, "Larger")];
     if same_as_system {
-        sizes.push((4, "Same as System"));
+        sizes.push((4, "Same as system"));
     }
     sizes
 }
@@ -354,27 +354,27 @@ fn text_sizes(b: &Binder, same_as_system: bool) -> Vec<(u32, &'static str)> {
 fn display(state: &Rc<State>, view: View) -> adw::NavigationPage {
     let b = Binder::new(state, view);
     let general = group(None);
-    b.choice(&general, watchprefs::SYSTEM_TEXT_SIZE, "Text Size", &text_sizes(&b, false));
+    b.choice(&general, watchprefs::SYSTEM_TEXT_SIZE, "Text size", &text_sizes(&b, false));
     b.switch(&general, "displayOrientationLeftHanded", "Left-Handed");
-    b.switch(&general, "stationaryMode", "Standby Mode");
+    b.switch(&general, "stationaryMode", "Standby mode");
 
     let light = group(Some("Backlight"));
     b.switch(&light, "lightEnabled", "Backlight");
-    let preset = b.choice(&light, "lightPreset", "Mode", &[(1, "Standard"), (0, "Max Brightness"), (2, "Battery Saver"), (3, "Custom")]);
+    let preset = b.choice(&light, "lightPreset", "Mode", &[(1, "Standard"), (0, "Max brightness"), (2, "Battery saver"), (3, "Custom")]);
     let motion = b.switch(&light, "lightMotion", "Motion");
-    let touch = b.choice(&light, "lightTouch", "Tap", &[(0, "Double Tap"), (1, "Tap"), (2, "Off")]);
-    let custom = group(Some("Custom Backlight"));
+    let touch = b.choice(&light, "lightTouch", "Tap", &[(0, "Double tap"), (1, "Tap"), (2, "Off")]);
+    let custom = group(Some("Custom backlight"));
     let intensity = b.choice(&custom, "lightIntensity", "Brightness", &[(10, "Low"), (25, "Medium"), (50, "High"), (100, "Blinding")]);
-    let timeout = b.spin(&custom, "lightTimeoutMs", "Timeout (Seconds)", (1.0, 10.0, 1.0), 1000);
-    let ambient = b.switch(&custom, "lightAmbientSensorEnabled", "Only in the Dark");
+    let timeout = b.spin(&custom, "lightTimeoutMs", "Timeout (seconds)", (1.0, 10.0, 1.0), 1000);
+    let ambient = b.switch(&custom, "lightAmbientSensorEnabled", "Only in the dark");
     let dynamic = b.choice(&custom, "lightDynamicMode", "Dynamic", &[(0, "Off"), (1, "Bright"), (2, "Standard"), (3, "Dim")]);
     b.reveal(vec![w(intensity), w(timeout), w(ambient), w(dynamic)], "lightPreset", |p| p == 3);
     b.reveal(vec![Some(custom.clone().upcast())], "lightPreset", |p| p == 3);
 
-    let color = group(Some("Backlight Color"));
+    let color = group(Some("Backlight color"));
     b.color(&color, "lightColor", "Color");
-    b.switch(&color, "lightColorDayNightEnabled", "Night Color");
-    let night = b.color(&color, "lightColorNight", "At Night");
+    b.switch(&color, "lightColorDayNightEnabled", "Night color");
+    let night = b.color(&color, "lightColorNight", "At night");
     let sunset = b.time(&color, "lightColorSunsetMinute", "From", None);
     let sunrise = b.time(&color, "lightColorSunriseMinute", "Until", None);
     b.reveal(vec![w(night), w(sunset), w(sunrise)], "lightColorDayNightEnabled", |on| on == 1);
@@ -407,12 +407,12 @@ fn time_and_timeline(state: &Rc<State>, view: View) -> adw::NavigationPage {
         });
     }
     time.add(&clock);
-    b.switch(&time, "timezoneSource", "Manual Time Zone");
+    b.switch(&time, "timezoneSource", "Manual time zone");
 
     let quick = group(Some("Quick View"));
     b.switch(&quick, "timelineQuickViewEnabled", "Quick View");
-    let before = b.spin(&quick, "timelineQuickViewBeforeTimeMin", "Minutes Before", (0.0, 30.0, 1.0), 1);
-    let fit = b.choice(&quick, "timelineQuickViewWatchfaceFit", "Other Watchfaces", &[(0, "Overlay"), (2, "Shift Up"), (1, "Squish Up")]);
+    let before = b.spin(&quick, "timelineQuickViewBeforeTimeMin", "Minutes before", (0.0, 30.0, 1.0), 1);
+    let fit = b.choice(&quick, "timelineQuickViewWatchfaceFit", "Other watchfaces", &[(0, "Overlay"), (2, "Shift up"), (1, "Squish up")]);
     b.reveal(vec![w(before), w(fit)], "timelineQuickViewEnabled", |on| on == 1);
     page("Time & Timeline", b, &[time, quick])
 }
@@ -423,7 +423,7 @@ fn quick_launch(state: &Rc<State>, view: View) -> adw::NavigationPage {
     let mut choices: Vec<(Option<Uuid>, String)> = vec![(None, "Off".to_string())];
     let touch = b.platform.is_some_and(|p| watchprefs::has(p, watchprefs::Needs::Touch));
     for (id, name) in pebble_protocol::apps::SYSTEM_APPS {
-        let skip = ["System", "Watchfaces", "Quick Launch (Nothing)", "Phone Notifications", "TicToc", "Kickstart"];
+        let skip = ["System", "Watchfaces", "Quick Launch (nothing)", "Phone notifications", "TicToc", "Kickstart"];
         if skip.contains(&name) || (name == "Touch" && !touch) {
             continue;
         }
@@ -441,7 +441,7 @@ fn quick_launch(state: &Rc<State>, view: View) -> adw::NavigationPage {
     let groups: Vec<adw::PreferencesGroup> = [
         (Some("Hold"), &[("qlUp", "Up"), ("qlSelect", "Select"), ("qlDown", "Down"), ("qlBack", "Back")][..]),
         (Some("Tap"), &[("qlSingleClickUp", "Up"), ("qlSingleClickDown", "Down")][..]),
-        (Some("Hold Two Buttons"), &[("qlComboBackUp", "Back and Up"), ("qlComboUpDown", "Up and Down")][..]),
+        (Some("Hold two buttons"), &[("qlComboBackUp", "Back and up"), ("qlComboUpDown", "Up and down")][..]),
     ]
     .into_iter()
     .map(|(title, keys)| {
@@ -475,7 +475,7 @@ fn quiet_time(state: &Rc<State>, view: View) -> adw::NavigationPage {
     let b = Binder::new(state, view);
     let general = group(None);
     b.switch(&general, "dndManuallyEnabled", "Quiet Time");
-    b.switch(&general, "dndSmartEnabled", "During Calendar Events");
+    b.switch(&general, "dndSmartEnabled", "During calendar events");
     let schedules: Vec<adw::PreferencesGroup> =
         [("Weekdays", "dndWeekdayScheduleEnabled", "dndWeekdaySchedule"), ("Weekends", "dndWeekendScheduleEnabled", "dndWeekendSchedule")]
             .into_iter()
@@ -489,14 +489,14 @@ fn quiet_time(state: &Rc<State>, view: View) -> adw::NavigationPage {
             })
             .collect();
     let during = group(Some("During Quiet Time"));
-    b.choice(&during, "dndInterruptionsMask", "Interruptions", &[(0, "None"), (2, "Phone Calls")]);
+    b.choice(&during, "dndInterruptionsMask", "Interruptions", &[(0, "None"), (2, "Phone calls")]);
     b.choice(&during, "dndShowNotifications", "Notifications", &[(1, "Show"), (0, "Hide")]);
-    b.switch(&during, "dndAutoDismiss", "Dismiss Automatically");
-    b.switch(&during, "dndMotionBacklight", "Motion Backlight");
+    b.switch(&during, "dndAutoDismiss", "Dismiss automatically");
+    b.switch(&during, "dndMotionBacklight", "Motion backlight");
     if b.platform.is_some_and(|p| watchprefs::has(p, watchprefs::Needs::Touch)) {
-        b.switch(&during, "dndTouchBacklight", "Tap Backlight");
+        b.switch(&during, "dndTouchBacklight", "Tap backlight");
     }
-    b.switch(&during, "dndNotificationBacklight", "Notification Backlight");
+    b.switch(&during, "dndNotificationBacklight", "Notification backlight");
     let mut groups = vec![general];
     groups.extend(schedules);
     groups.push(during);
@@ -506,28 +506,28 @@ fn quiet_time(state: &Rc<State>, view: View) -> adw::NavigationPage {
 fn notifications(state: &Rc<State>, view: View) -> adw::NavigationPage {
     let b = Binder::new(state, view);
     let g = group(None);
-    b.choice(&g, "mask", "Show", &[(15, "All"), (2, "Phone Calls Only"), (0, "None")]);
+    b.choice(&g, "mask", "Show", &[(15, "All"), (2, "Phone calls only"), (0, "None")]);
     b.choice(
         &g,
         "notifWindowTimeout",
         "Timeout",
         &[
-            (15_000, "15 Seconds"),
-            (30_000, "30 Seconds"),
-            (60_000, "1 Minute"),
-            (180_000, "3 Minutes"),
-            (300_000, "5 Minutes"),
-            (600_000, "10 Minutes"),
+            (15_000, "15 seconds"),
+            (30_000, "30 seconds"),
+            (60_000, "1 minute"),
+            (180_000, "3 minutes"),
+            (300_000, "5 minutes"),
+            (600_000, "10 minutes"),
         ],
     );
-    b.choice(&g, watchprefs::NOTIFICATION_TEXT_SIZE, "Text Size", &text_sizes(&b, true));
-    b.switch(&g, "notifVibeDelay", "Vibrate After Animation");
+    b.choice(&g, watchprefs::NOTIFICATION_TEXT_SIZE, "Text size", &text_sizes(&b, true));
+    b.switch(&g, "notifVibeDelay", "Vibrate after animation");
     b.switch(&g, "notifBacklight", "Backlight");
     // The alternative banner is drawn only on black-and-white watches.
     if b.platform.is_some_and(|p| matches!(p, AppPlatform::Aplite | AppPlatform::Diorite | AppPlatform::Flint)) {
-        b.switch(&g, "notifDesignStyle", "Alternative Style");
+        b.switch(&g, "notifDesignStyle", "Alternative style");
     }
-    b.switch(&g, "notifDismissalSync", "Remove Dismissed from History");
+    b.switch(&g, "notifDismissalSync", "Remove dismissed from history");
     page("Notifications", b, &[g])
 }
 
@@ -538,10 +538,10 @@ fn vibration(state: &Rc<State>, view: View) -> adw::NavigationPage {
         (9, "Nudge Nudge"),
         (10, "Jackhammer"),
         (12, "Mario"),
-        (15, "Double Pulse"),
+        (15, "Double pulse"),
         (16, "Pebble Morse"),
         (17, "Heartbeat"),
-        (18, "Double Tap"),
+        (18, "Double tap"),
         (19, "Wave"),
         (20, "Imperial"),
     ];
@@ -552,25 +552,25 @@ fn vibration(state: &Rc<State>, view: View) -> adw::NavigationPage {
     b.choice(&g, "vibeScoreAlarms", "Alarms", &with(&[(11, "Reveille"), (14, "Gentle"), (3, "Standard Low"), (5, "Standard High")]));
     let other = group(None);
     b.choice(&other, "vibeIntensity", "Intensity", &[(0, "Low"), (1, "Medium"), (2, "High")]);
-    b.choice(&other, "menuScrollVibeBehavior", "Menu Scrolling", &[(0, "Off"), (1, "On Wrap Around"), (2, "At the Ends")]);
+    b.choice(&other, "menuScrollVibeBehavior", "Menu scrolling", &[(0, "Off"), (1, "On wrap around"), (2, "At the ends")]);
     page("Vibration", b, &[g, other])
 }
 
 fn menus_and_music(state: &Rc<State>, view: View) -> adw::NavigationPage {
     let b = Binder::new(state, view);
     let menus = group(Some("Menus"));
-    b.switch(&menus, "menuScrollWrapAround", "Wrap Around");
+    b.switch(&menus, "menuScrollWrapAround", "Wrap around");
     let music = group(Some("Music"));
-    b.switch(&music, "musicShowVolumeControls", "Volume Controls");
-    b.switch(&music, "musicShowProgressBar", "Progress Bar");
-    page("Menus & Music", b, &[menus, music])
+    b.switch(&music, "musicShowVolumeControls", "Volume controls");
+    b.switch(&music, "musicShowProgressBar", "Progress bar");
+    page("Menus & music", b, &[menus, music])
 }
 
 type Builder = fn(&Rc<State>, View) -> adw::NavigationPage;
 
 /// The group on the Watch tab; hidden for watches without a settings database.
 pub fn group_for(state: &Rc<State>, nav: impl Fn() -> Option<adw::NavigationView> + 'static) -> adw::PreferencesGroup {
-    let g = adw::PreferencesGroup::builder().title("On the Watch").build();
+    let g = adw::PreferencesGroup::builder().title("On the watch").build();
     let nav = Rc::new(nav);
     let sections: [(&str, Builder); 7] = [
         ("Display", display),
@@ -579,7 +579,7 @@ pub fn group_for(state: &Rc<State>, nav: impl Fn() -> Option<adw::NavigationView
         ("Quiet Time", quiet_time),
         ("Notifications", notifications),
         ("Vibration", vibration),
-        ("Menus & Music", menus_and_music),
+        ("Menus & music", menus_and_music),
     ];
     for (title, build) in sections {
         let row = adw::ActionRow::builder().title(title).use_markup(false).activatable(true).build();

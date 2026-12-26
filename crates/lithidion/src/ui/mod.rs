@@ -111,7 +111,7 @@ fn header(
     let bar = adw::HeaderBar::builder().title_widget(&narrow_title).build();
     bar.pack_start(&watch_button);
     bar.pack_end(
-        &gtk::MenuButton::builder().icon_name("lithidion-menu-symbolic").menu_model(menu).tooltip_text("Main Menu").primary(true).build(),
+        &gtk::MenuButton::builder().icon_name("lithidion-menu-symbolic").menu_model(menu).tooltip_text("Main menu").primary(true).build(),
     );
     Header { bar, switcher, watch_button }
 }
@@ -131,7 +131,7 @@ fn chooser_menu() -> gio::Menu {
     let first = gio::Menu::new();
     first.append(Some("Preferences"), Some("app.preferences"));
     let second = gio::Menu::new();
-    second.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
+    second.append(Some("Keyboard shortcuts"), Some("app.shortcuts"));
     second.append(Some("About Lithidion"), Some("app.about"));
     let third = gio::Menu::new();
     third.append(Some("Quit"), Some("app.quit"));
@@ -144,12 +144,12 @@ fn chooser_menu() -> gio::Menu {
 fn main_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let first = gio::Menu::new();
-    first.append(Some("Switch Profile"), Some("app.switch-profile"));
-    first.append(Some("Edit Profile"), Some("app.edit-profile"));
+    first.append(Some("Switch profile"), Some("app.switch-profile"));
+    first.append(Some("Edit profile"), Some("app.edit-profile"));
     first.append(Some("Preferences"), Some("app.preferences"));
     first.append(Some("Advanced"), Some("app.advanced"));
     let second = gio::Menu::new();
-    second.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
+    second.append(Some("Keyboard shortcuts"), Some("app.shortcuts"));
     second.append(Some("About Lithidion"), Some("app.about"));
     let third = gio::Menu::new();
     third.append(Some("Quit"), Some("app.quit"));
@@ -164,7 +164,7 @@ fn outdated_page() -> adw::ToolbarView {
     let reopen = gtk::Button::builder().label("Reopen").halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
     let status = adw::StatusPage::builder()
         .icon_name(crate::APP_ID)
-        .title("Lithidion Was Updated")
+        .title("Lithidion was updated")
         .description("Reopen Lithidion to use the new version.")
         .child(&reopen)
         .vexpand(true)
@@ -455,7 +455,7 @@ fn add_actions(app: &adw::Application, window: &adw::ApplicationWindow, state: &
             dialog.add_link("Donate", "https://dunevent.net/donate");
             // Downloaded for dictation; CC BY 4.0 asks for this attribution.
             dialog.add_legal_section(
-                "Speech Model",
+                "Speech model",
                 Some("Parakeet TDT-CTC 110M © NVIDIA, converted for transcribe.cpp by handy-computer"),
                 gtk::License::Custom,
                 Some("Licensed under <a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>"),
@@ -482,10 +482,10 @@ fn add_actions(app: &adw::Application, window: &adw::ApplicationWindow, state: &
                 return really_quit();
             }
             let alert = adw::AlertDialog::new(
-                Some("Stop Installing PebbleOS?"),
+                Some("Stop installing PebbleOS?"),
                 Some("Quitting stops the install. The watch keeps the firmware it has, and the install can start again later."),
             );
-            alert.add_responses(&[("cancel", "Keep Installing"), ("quit", "Quit")]);
+            alert.add_responses(&[("cancel", "Keep installing"), ("quit", "Quit")]);
             alert.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
             alert.set_default_response(Some("cancel"));
             alert.set_close_response("cancel");

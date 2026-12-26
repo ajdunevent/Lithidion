@@ -40,7 +40,7 @@ pub fn page(
     let spinner = gtk::Spinner::builder().halign(gtk::Align::Center).build();
     let bar = gtk::ProgressBar::builder().margin_start(12).margin_end(12).build();
     let main = gtk::Button::builder().halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
-    let file = gtk::Button::builder().label("Install From File…").halign(gtk::Align::Center).css_classes(["pill"]).build();
+    let file = gtk::Button::builder().label("Install from file…").halign(gtk::Align::Center).css_classes(["pill"]).build();
     let skip = gtk::Button::builder().label("Skip").halign(gtk::Align::Center).css_classes(["flat"]).build();
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -64,7 +64,7 @@ pub fn page(
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&adw::HeaderBar::builder().show_back_button(false).build());
     toolbar.set_content(Some(&scroller));
-    let page = adw::NavigationPage::builder().title("Set Up the Watch").tag("setup").can_pop(false).child(&toolbar).build();
+    let page = adw::NavigationPage::builder().title("Set up the watch").tag("setup").can_pop(false).child(&toolbar).build();
 
     let name = state.watches.borrow().iter().find(|w| w.id == id).map(|w| state.display_name(w)).unwrap_or_else(|| "The watch".to_string());
     // An install was asked for and has not reported back yet.
@@ -127,9 +127,9 @@ pub fn page(
                 let tag = state.active_watch().and_then(|w| w.firmware).unwrap_or_default();
                 (
                     if tag.is_empty() {
-                        "PebbleOS Is Installed".to_string()
+                        "PebbleOS is installed".to_string()
                     } else {
-                        format!("PebbleOS {} Is Installed", firmware::version(&tag))
+                        format!("PebbleOS {} is installed", firmware::version(&tag))
                     },
                     format!("{name} is ready."),
                     false,
@@ -158,7 +158,7 @@ pub fn page(
                         )
                     }
                     Update::CheckFailed(e) => {
-                        ("Cannot Find PebbleOS".to_string(), sentence(e), false, None, Some(("Try Again", Main::Check)), true)
+                        ("Cannot find PebbleOS".to_string(), sentence(e), false, None, Some(("Try again", Main::Check)), true)
                     }
                     Update::Downloading(f) => ("Downloading PebbleOS…".to_string(), percent(*f), false, Some(*f), None, false),
                     Update::Installing(f) => (
@@ -170,7 +170,7 @@ pub fn page(
                         false,
                     ),
                     Update::Restarting { .. } => (
-                        "Waiting for the Watch to Restart…".to_string(),
+                        "Waiting for the watch to restart…".to_string(),
                         "PebbleOS starts in a minute or so.".to_string(),
                         true,
                         None,
@@ -178,12 +178,12 @@ pub fn page(
                         false,
                     ),
                     Update::Failed(e) => {
-                        ("The Install Failed".to_string(), sentence(e), false, None, Some(("Try Again", Main::Retry)), true)
+                        ("The install failed".to_string(), sentence(e), false, None, Some(("Try again", Main::Retry)), true)
                     }
                     _ if !connected => {
-                        (format!("Setting Up {name}"), "Waiting for the watch to connect…".to_string(), true, None, None, true)
+                        (format!("Setting up {name}"), "Waiting for the watch to connect…".to_string(), true, None, None, true)
                     }
-                    _ => (format!("Setting Up {name}"), "Looking for PebbleOS…".to_string(), true, None, None, true),
+                    _ => (format!("Setting up {name}"), "Looking for PebbleOS…".to_string(), true, None, None, true),
                 }
             };
             title.set_label(&t);

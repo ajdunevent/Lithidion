@@ -12,7 +12,7 @@ pub fn pbw_for_tests(path: &std::path::Path) -> (uuid::Uuid, String, String, std
     let b = pbw::Pbw::open(path).unwrap();
     (b.info.uuid, b.info.title().to_string(), b.script().unwrap().unwrap(), b.info.app_keys.clone())
 }
-mod alerts;
+pub(crate) mod alerts;
 mod desktop;
 mod diagnostics;
 pub mod dictation;
@@ -1035,12 +1035,22 @@ impl Backend {
             self.download_speech_model();
         }
         {
-            let (clicked, mut clicks) = mpsc::unbounded_channel();
-            self.alerts = Some(alerts::spawn(clicked));
-            let internal = self.internal_tx.clone();
+            let (reports_tx, mut reports) = mpsc::unbounded_channel();
+            let ids = settings::notification_ids(&self.db());
+            self.alerts = Some(alerts::spawn(ids, reports_tx));
+            let (internal, db) = (self.internal_tx.clone(), self.store.clone());
             tokio::spawn(async move {
-                while let Some(kind) = clicks.recv().await {
-                    let _ = internal.send(Internal::AlertClicked(kind));
+                while let Some(report) = reports.recv().await {
+                    match report {
+                        alerts::Report::Clicked(kind) => {
+                            let _ = internal.send(Internal::AlertClicked(kind));
+                        }
+                        alerts::Report::Ids(ids) => {
+                            if let Err(e) = settings::set_notification_ids(&db.lock().unwrap_or_else(|p| p.into_inner()), &ids) {
+                                tracing::warn!(error = %e, "notification ids not saved");
+                            }
+                        }
+                    }
                 }
             });
         }
@@ -1494,13 +1504,22 @@ impl Backend {
                 let tab = kind.tab().to_string();
                 self.show = Some((tab.clone(), Instant::now()));
                 self.emit(Event::Show(tab));
-                match std::env::current_exe().map(|e| e.with_file_name("lithidion")) {
-                    Ok(exe) => {
-                        if let Err(e) = std::process::Command::new(&exe).spawn() {
-                            tracing::warn!(error = %e, "the window did not start");
+                if ashpd::is_sandboxed() {
+                    // A window started inside the service's sandbox would end with the service.
+                    tokio::spawn(async {
+                        if let Err(e) = crate::update::spawn_latest(&["lithidion"]).await {
+                            tracing::warn!(error = format!("{e:#}"), "the window did not start");
                         }
+                    });
+                } else {
+                    match std::env::current_exe().map(|e| e.with_file_name("lithidion")) {
+                        Ok(exe) => {
+                            if let Err(e) = std::process::Command::new(&exe).spawn() {
+                                tracing::warn!(error = %e, "the window did not start");
+                            }
+                        }
+                        Err(e) => tracing::warn!(error = %e, "the window did not start"),
                     }
-                    Err(e) => tracing::warn!(error = %e, "the window did not start"),
                 }
             }
             Internal::HealthData(profile) => {

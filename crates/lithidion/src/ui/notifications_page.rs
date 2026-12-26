@@ -37,13 +37,13 @@ pub struct NotificationsPage {
 impl NotificationsPage {
     pub fn new(state: &Rc<State>) -> Rc<NotificationsPage> {
         let main = adw::PreferencesGroup::new();
-        let enabled = adw::SwitchRow::builder().title("Send Notifications to the Watch").active(true).build();
-        let quiet = adw::ActionRow::builder().title("Do Not Disturb Is On").visible(false).build();
+        let enabled = adw::SwitchRow::builder().title("Send notifications to the watch").active(true).build();
+        let quiet = adw::ActionRow::builder().title("Do not disturb is on").visible(false).build();
         quiet.add_prefix(&gtk::Image::from_icon_name("lithidion-notifications-symbolic"));
         main.add(&enabled);
         main.add(&quiet);
         let updates = adw::PreferencesGroup::builder().title("Updates").build();
-        let firmware = adw::SwitchRow::builder().title("Notify When New Firmware Is Available").build();
+        let firmware = adw::SwitchRow::builder().title("Notify when new firmware is available").build();
         let app_updates = adw::SwitchRow::builder().build();
         updates.add(&firmware);
         updates.add(&app_updates);
@@ -135,9 +135,9 @@ impl NotificationsPage {
         self.app_updates.set_active(state.pref(|p| p.notify_app_updates));
         self.updating.set(false);
         self.app_updates.set_title(if state.pref(|p| p.auto_update_apps) {
-            "Notify When App Updates Are Installed"
+            "Notify when app updates are installed"
         } else {
-            "Notify When App Updates Are Available"
+            "Notify when app updates are available"
         });
         self.quiet.set_visible(state.phone_quiet.get());
         for (group, row) in self.rows.borrow_mut().drain(..) {

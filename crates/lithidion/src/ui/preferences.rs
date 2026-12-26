@@ -15,12 +15,12 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, toasts: &adw::
 
     let background = adw::PreferencesGroup::builder().title("Background").build();
     let run = adw::SwitchRow::builder()
-        .title("Run in Background")
+        .title("Run in background")
         .subtitle("Stay connected with the window closed")
         .active(settings.run_in_background)
         .build();
     let login =
-        adw::SwitchRow::builder().title("Start at Login").subtitle("Start hidden and connect").active(settings.start_at_login).build();
+        adw::SwitchRow::builder().title("Start at login").subtitle("Start hidden and connect").active(settings.start_at_login).build();
     background.add(&run);
     background.add(&login);
     page.add(&background);
@@ -28,10 +28,10 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, toasts: &adw::
     let general = adw::PreferencesGroup::builder().title("General").build();
     let units = adw::ComboRow::builder().title("Units").model(&gtk::StringList::new(&["System", "Metric", "Imperial"])).build();
     units.set_selected(crate::units::Units::ALL.iter().position(|u| *u == crate::units::chosen()).unwrap_or(0) as u32);
-    let launch = adw::ComboRow::builder().title("Launch With Profile").model(&gtk::StringList::new(&["Last Used", "Select"])).build();
+    let launch = adw::ComboRow::builder().title("Launch with profile").model(&gtk::StringList::new(&["Last used", "Select"])).build();
     launch.set_selected(state.pref(|p| p.launch_with_chooser) as u32);
     let dictation = adw::SwitchRow::builder().title("Dictation").build();
-    let pictures = adw::SwitchRow::builder().title("Pictures in Notifications").active(state.pref(|p| p.pictures)).build();
+    let pictures = adw::SwitchRow::builder().title("Pictures in notifications").active(state.pref(|p| p.pictures)).build();
     general.add(&units);
     general.add(&launch);
     general.add(&dictation);
@@ -57,7 +57,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, toasts: &adw::
 
     let updates = adw::PreferencesGroup::builder().title("Updates").build();
     let auto = adw::SwitchRow::builder()
-        .title("Update Apps Automatically")
+        .title("Update apps automatically")
         .subtitle("Firmware updates always ask first")
         .active(state.pref(|p| p.auto_update_apps))
         .build();

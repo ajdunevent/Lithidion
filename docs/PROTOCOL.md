@@ -779,7 +779,7 @@ not go to other watches: firmware that does not know an attribute id can write o
 verifying the item (LP `database/entity/TimelineItem.kt` gates it on bit 18). LP sends the shape
 when the notification carries a picture.
 
-Lithidion sends the shape when Pictures in Notifications is on, the watch sets bit 18, and the notification has an `image-data` hint (or its older names); the picture is kept in
+Lithidion sends the shape when Pictures in notifications is on, the watch sets bit 18, and the notification has an `image-data` hint (or its older names); the picture is kept in
 memory, scaled to 260 px, for the 32 most recent notifications. It answers with the picture
 cropped from the centre to the band's shape, scaled (no more than twice its own size), and
 reduced to up to 16 of the watch's 64 colours (each picked for the least remaining error),

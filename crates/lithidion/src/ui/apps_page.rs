@@ -20,7 +20,8 @@ pub struct AppsPage {
     faces: adw::PreferencesGroup,
     apps: adw::PreferencesGroup,
     rows: RefCell<Vec<(adw::PreferencesGroup, adw::ActionRow)>>,
-    updates: adw::ActionRow,
+    updates: adw::ExpanderRow,
+    update_rows: RefCell<Vec<adw::ActionRow>>,
     /// The store's copy of each installed store app, looked up once per run.
     latest: RefCell<HashMap<Uuid, StoreApp>>,
     asked: RefCell<HashSet<Uuid>>,
@@ -30,7 +31,7 @@ impl AppsPage {
     pub fn new(state: &Rc<State>) -> Rc<AppsPage> {
         let empty = adw::StatusPage::builder()
             .icon_name("lithidion-grid-symbolic")
-            .title("No Watch")
+            .title("No watch")
             .description("Add a watch to install watchfaces and apps on it.")
             .vexpand(true)
             .build();
@@ -39,8 +40,8 @@ impl AppsPage {
         store_row.add_prefix(&gtk::Image::builder().icon_name("lithidion-grid-symbolic").pixel_size(24).build());
         store_row.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
         store_group.add(&store_row);
-        let updates = adw::ActionRow::builder().visible(false).build();
-        let update_all = gtk::Button::builder().label("Update All").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+        let updates = adw::ExpanderRow::builder().visible(false).build();
+        let update_all = gtk::Button::builder().label("Update all").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
         updates.add_suffix(&update_all);
         store_group.add(&updates);
         let faces = adw::PreferencesGroup::builder().title("Watchfaces").build();
@@ -69,6 +70,7 @@ impl AppsPage {
             apps,
             rows: RefCell::default(),
             updates,
+            update_rows: RefCell::default(),
             latest: RefCell::default(),
             asked: RefCell::default(),
         });
@@ -110,9 +112,7 @@ impl AppsPage {
             return;
         }
         self.widget.set_visible_child_name("apps");
-        let updates = state.app_updates.borrow().len();
-        self.updates.set_visible(updates > 0);
-        self.updates.set_title(&if updates == 1 { "1 Update Available".to_string() } else { format!("{updates} Updates Available") });
+        self.refresh_updates(state);
         for (group, row) in self.rows.borrow_mut().drain(..) {
             group.remove(&row);
         }
@@ -136,6 +136,59 @@ impl AppsPage {
                 group.add(&row);
                 self.rows.borrow_mut().push((group.clone(), row));
             }
+        }
+    }
+
+    /// The collapsible list of updates, each with its own Update button.
+    fn refresh_updates(self: &Rc<Self>, state: &Rc<State>) {
+        for row in self.update_rows.borrow_mut().drain(..) {
+            self.updates.remove(&row);
+        }
+        let updates = state.app_updates.borrow().clone();
+        self.updates.set_visible(!updates.is_empty());
+        self.updates.set_title(&if updates.len() == 1 {
+            "1 update available".to_string()
+        } else {
+            format!("{} updates available", updates.len())
+        });
+        let apps = state.apps.borrow();
+        for update in updates {
+            let installed = apps.iter().find(|a| a.app.uuid == update.uuid).map(|a| a.app.clone());
+            let subtitle = match state.app_progress.borrow().get(&update.uuid) {
+                Some(AppProgress::Downloading(f)) => format!("Downloading… {} %", (f * 100.0) as u32),
+                Some(AppProgress::Sending(f)) => format!("Sending to the watch… {} %", (f * 100.0) as u32),
+                _ => match &installed {
+                    Some(a) => format!("{} → {}", a.version, update.version),
+                    None => update.version.clone(),
+                },
+            };
+            let busy = state.app_progress.borrow().contains_key(&update.uuid);
+            let row = adw::ActionRow::builder()
+                .title(glib::markup_escape_text(&update.title))
+                .subtitle(glib::markup_escape_text(&subtitle))
+                .activatable(true)
+                .build();
+            let icon = if update.kind == appstore::Kind::Watchface { "lithidion-watch-symbolic" } else { "lithidion-grid-symbolic" };
+            row.add_prefix(&images::thumbnail(installed.as_ref().and_then(|a| a.image.as_deref()).or(update.thumbnail()), 48, icon));
+            let button = gtk::Button::builder().label("Update").valign(gtk::Align::Center).sensitive(!busy).build();
+            {
+                let (state, update) = (state.clone(), update.clone());
+                button.connect_clicked(move |b| {
+                    b.set_sensitive(false);
+                    state.send(Command::InstallApp(Box::new(update.clone())));
+                });
+            }
+            row.add_suffix(&button);
+            {
+                let (state, page, update) = (state.clone(), Rc::downgrade(self), update.clone());
+                row.connect_activated(move |_| {
+                    if let Some(nav) = page.upgrade().and_then(|p| p.nav.get().cloned()) {
+                        nav.push(&store_page::app_page(&state, update.clone()));
+                    }
+                });
+            }
+            self.updates.add_row(&row);
+            self.update_rows.borrow_mut().push(row);
         }
     }
 
@@ -164,13 +217,28 @@ impl AppsPage {
             .activatable(true)
             .build();
         let icon = if a.kind == AppKind::Watchface { "lithidion-watch-symbolic" } else { "lithidion-grid-symbolic" };
-        row.add_prefix(&images::thumbnail(a.image.as_deref(), 64, icon));
+        let thumb = images::thumbnail(a.image.as_deref(), 64, icon);
+        if update.is_some() {
+            let framed = gtk::Overlay::builder().valign(gtk::Align::Center).build();
+            framed.set_child(Some(&thumb));
+            let badge = gtk::Box::builder()
+                .halign(gtk::Align::End)
+                .valign(gtk::Align::End)
+                .tooltip_text("Update available")
+                .css_classes(["update-badge"])
+                .build();
+            badge.append(&gtk::Image::builder().icon_name("software-update-available-symbolic").pixel_size(14).build());
+            framed.add_overlay(&badge);
+            row.add_prefix(&framed);
+        } else {
+            row.add_prefix(&thumb);
+        }
 
         // Reordering; everything else is on the app's page.
         let uuid = a.uuid;
         let ids: Vec<Uuid> = of_kind.iter().map(|x| x.app.uuid).collect();
         for (icon, tooltip, other) in
-            [("lithidion-go-up-symbolic", "Move Up", neighbours.0), ("lithidion-go-down-symbolic", "Move Down", neighbours.1)]
+            [("lithidion-go-up-symbolic", "Move up", neighbours.0), ("lithidion-go-down-symbolic", "Move down", neighbours.1)]
         {
             let button = gtk::Button::builder()
                 .icon_name(icon)

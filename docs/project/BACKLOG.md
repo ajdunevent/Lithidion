@@ -21,10 +21,10 @@ Items deferred on purpose, with what they wait for. Updated 2026-11-16.
 
 ## Watch tab
 
-- On the Watch leaves out Album Art (Lithidion sends no album art yet), the menu highlight colours
+- On the watch leaves out Album Art (Lithidion sends no album art yet), the menu highlight colours
   (the official app holds them back: some values crash the watch), language, the background
   worker, and the debug settings (motion sensitivity, ambient light threshold).
-- On the Watch shows no sign that a change is still waiting for the watch.
+- On the watch shows no sign that a change is still waiting for the watch.
 
 ## Transport
 
@@ -54,7 +54,7 @@ Items deferred on purpose, with what they wait for. Updated 2026-11-16.
 - The watch's own apps (Settings, Music, Health…) are not listed or reordered.
 - Reordering is Move Up and Move Down; drag and drop can follow.
 - The daily update check asks the store for each installed app; the Pebble store's bulk endpoint
-  would do it in one request. Only the active watch's apps are checked. With Run in Background
+  would do it in one request. Only the active watch's apps are checked. With Run in background
   off, checks happen only while the window is open.
 - Hearts, the cloud locker, and timeline tokens need an account and are left out.
 - App permissions (the `app_permissions_support` word) are not sent.

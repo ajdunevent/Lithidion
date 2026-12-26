@@ -44,11 +44,11 @@ change of owner:
 - an older service is quit and started again, once per window run, as the bus may start an older
   one again;
 - a newer service is left alone: the window sends it nothing more, covers itself with "Lithidion
-  Was Updated", and its Reopen starts the installed version (`lithidion --gapplication-replace`,
+  was updated", and its Reopen starts the installed version (`lithidion --gapplication-replace`,
   through the Flatpak portal's `Spawn` with the latest-version flag), which takes over the
   application ID.
 
-Closing the window leaves the service running unless Run in Background is off; Quit stops both,
+Closing the window leaves the service running unless Run in background is off; Quit stops both,
 whichever version the service is.
 
 The service claims its name before starting the backend, so a second one never reaches the watch.

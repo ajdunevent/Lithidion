@@ -174,12 +174,6 @@ pub fn noun() -> &'static str {
     NOUN.get().copied().unwrap_or("device")
 }
 
-/// The noun for titles: "Phone".
-pub fn title() -> String {
-    let n = noun();
-    n[..1].to_uppercase() + &n[1..]
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -188,7 +182,6 @@ mod tests {
         assert_eq!(super::noun_for("convertible"), "laptop");
         assert_eq!(super::noun_for(""), "device");
         assert_eq!(super::noun(), "device");
-        assert_eq!(super::title(), "Device");
     }
 
     #[test]

@@ -55,10 +55,10 @@ impl WatchPage {
         let nav_cell: Rc<OnceCell<adw::NavigationView>> = Rc::default();
         let empty = adw::StatusPage::builder()
             .icon_name("lithidion-watch-symbolic")
-            .title("Add a Watch")
+            .title("Add a watch")
             .description("Lithidion connects to Pebble watches over Bluetooth.")
             .build();
-        let add = gtk::Button::builder().label("Add a Watch").halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
+        let add = gtk::Button::builder().label("Add a watch").halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
         add.connect_clicked(move |_| on_add());
         empty.set_child(Some(&add));
 
@@ -86,7 +86,7 @@ impl WatchPage {
         let spinner = gtk::Spinner::new();
         let progress = dim("");
         progress.set_hexpand(true);
-        let retry = gtk::Button::builder().label("Connect Now").valign(gtk::Align::Center).css_classes(["pill"]).build();
+        let retry = gtk::Button::builder().label("Connect now").valign(gtk::Align::Center).css_classes(["pill"]).build();
         let progress_box = gtk::Box::builder().spacing(12).margin_start(16).margin_end(16).margin_top(12).margin_bottom(12).build();
         progress_box.append(&spinner);
         progress_box.append(&progress);
@@ -135,7 +135,7 @@ impl WatchPage {
         card_box.append(&notice);
         let info = gtk::Button::builder()
             .icon_name("lithidion-info-symbolic")
-            .tooltip_text("About This Watch")
+            .tooltip_text("About this watch")
             .halign(gtk::Align::End)
             .valign(gtk::Align::Start)
             .margin_top(6)
@@ -161,7 +161,7 @@ impl WatchPage {
         };
         on_watch.set_margin_top(12);
         column.append(&on_watch);
-        let data = adw::PreferencesGroup::builder().title(format!("From This {}", crate::host::title())).margin_top(12).build();
+        let data = adw::PreferencesGroup::builder().title(format!("From this {}", crate::host::noun())).margin_top(12).build();
         let calendars = adw::ActionRow::builder().title("Calendars").activatable(true).build();
         calendars.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
         let weather = adw::ActionRow::builder().title("Weather").activatable(true).build();
@@ -345,29 +345,29 @@ impl WatchPage {
         // title, detail, button, progress, spinning
         let shown: Option<UpdateRow> = match &update {
             Update::Available { tag, size, missing: true } if connected => Some((
-                "PebbleOS Is Not Installed".to_string(),
+                "PebbleOS is not installed".to_string(),
                 format!("The watch has only its recovery firmware. PebbleOS {} is {}.", firmware::version(tag), firmware::size(*size)),
                 Some(("Install", UpdateAction::Install)),
                 None,
                 false,
             )),
             Update::Available { tag, size, missing: false } if connected => Some((
-                format!("PebbleOS {} Is Available", firmware::version(tag)),
+                format!("PebbleOS {} is available", firmware::version(tag)),
                 firmware::size(*size),
                 Some(("Update", UpdateAction::Install)),
                 None,
                 false,
             )),
             Update::CheckFailed(e) if connected && recovery => {
-                Some(("Cannot Look for PebbleOS".to_string(), sentence(e), Some(("Try Again", UpdateAction::Check)), None, false))
+                Some(("Cannot look for PebbleOS".to_string(), sentence(e), Some(("Try again", UpdateAction::Check)), None, false))
             }
             Update::Checking if connected && recovery => Some(("Looking for PebbleOS…".to_string(), String::new(), None, None, true)),
             Update::Downloading(f) => Some((format!("Downloading {what}…"), percent(*f), None, Some(*f), false)),
             Update::Installing(f) => {
-                Some(("Installing on the Watch…".to_string(), format!("{} · Keep the watch close", percent(*f)), None, Some(*f), false))
+                Some(("Installing on the watch…".to_string(), format!("{} · Keep the watch close", percent(*f)), None, Some(*f), false))
             }
             Update::Restarting { into_recovery } => Some((
-                "The Watch Is Restarting".to_string(),
+                "The watch is restarting".to_string(),
                 if *into_recovery {
                     "The update continues once the watch is in its recovery firmware.".to_string()
                 } else if what == "PebbleOS" {
@@ -380,10 +380,10 @@ impl WatchPage {
                 true,
             )),
             Update::Failed(e) => Some((
-                "The Update Failed".to_string(),
+                "The update failed".to_string(),
                 sentence(e),
                 connected.then_some((
-                    "Try Again",
+                    "Try again",
                     if state.last_install.borrow().is_some() { UpdateAction::Retry } else { UpdateAction::Check },
                 )),
                 None,

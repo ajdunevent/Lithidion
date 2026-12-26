@@ -94,7 +94,7 @@ fn snapshot() -> Vec<Event> {
         profile: 1,
         nickname: None,
     };
-    let apps = [
+    let apps: Vec<WatchApp> = [
         app(
             "4368ffa4-f0fb-4823-90be-f754b076bdaa",
             AppKind::Watchface,
@@ -189,6 +189,29 @@ fn snapshot() -> Vec<Event> {
             firmware_slot: None,
         })),
         Event::Firmware(Update::UpToDate),
+        Event::AppUpdates(
+            apps.iter()
+                .filter(|a| ["Timer+", "Breathe"].contains(&a.app.title.as_str()))
+                .map(|a| crate::appstore::StoreApp {
+                    source: crate::appstore::Source::Rebble,
+                    id: String::new(),
+                    uuid: a.app.uuid,
+                    kind: crate::appstore::Kind::Watchapp,
+                    title: a.app.title.clone(),
+                    author: a.app.developer.clone(),
+                    description: String::new(),
+                    version: if a.app.title == "Timer+" { "4.5".into() } else { "2.61".into() },
+                    pbw: None,
+                    hearts: 0,
+                    list_image: a.app.image.clone(),
+                    screenshots: Vec::new(),
+                    changelog: Vec::new(),
+                    website: None,
+                    source_code: None,
+                    category: String::new(),
+                })
+                .collect(),
+        ),
         Event::Apps(apps),
         Event::NotificationsEnabled(true),
         Event::PhoneQuiet(false),

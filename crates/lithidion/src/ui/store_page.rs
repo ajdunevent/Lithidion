@@ -73,7 +73,7 @@ fn clear(b: &gtk::Box) {
 fn shelf_group(state: &Rc<State>, nav: &adw::NavigationView, shelf: &Shelf, kind: Kind) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title(glib::markup_escape_text(&shelf.name)).build();
     if shelf.apps.len() > SHELF_PREVIEW || shelf.apps.is_empty() {
-        let all = gtk::Button::builder().label("See All").valign(gtk::Align::Center).css_classes(["flat"]).build();
+        let all = gtk::Button::builder().label("See all").valign(gtk::Align::Center).css_classes(["flat"]).build();
         let (state, nav, shelf) = (state.clone(), nav.clone(), shelf.clone());
         all.connect_clicked(move |_| nav.push(&list_page(&state, &nav, shelf.clone(), kind)));
         group.set_header_suffix(Some(&all));
@@ -88,7 +88,7 @@ fn shelf_group(state: &Rc<State>, nav: &adw::NavigationView, shelf: &Shelf, kind
 fn list_page(state: &Rc<State>, nav: &adw::NavigationView, shelf: Shelf, kind: Kind) -> adw::NavigationPage {
     let content = column();
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-    let more = gtk::Button::builder().label("Show More").halign(gtk::Align::Center).css_classes(["pill"]).visible(false).build();
+    let more = gtk::Button::builder().label("Show more").halign(gtk::Align::Center).css_classes(["pill"]).visible(false).build();
     let spinner = gtk::Spinner::builder().spinning(true).halign(gtk::Align::Center).build();
     let note = status("");
     note.set_visible(false);
@@ -328,7 +328,7 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
     let options = adw::PreferencesGroup::new();
     let settings_row = adw::ActionRow::builder().title("Settings").activatable(true).build();
     settings_row.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
-    let network_row = adw::SwitchRow::builder().title("Network Access").build();
+    let network_row = adw::SwitchRow::builder().title("Network access").build();
     options.add(&settings_row);
     options.add(&network_row);
     let details = adw::PreferencesGroup::new();
@@ -399,7 +399,7 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
                 add(&details, value("Hearts", &a.hearts.to_string()));
                 add(&details, value("From", a.source.name()));
             }
-            for (label, url) in [("Website", &a.website), ("Source Code", &a.source_code)] {
+            for (label, url) in [("Website", &a.website), ("Source code", &a.source_code)] {
                 if let Some(url) = url {
                     let row = adw::ActionRow::builder().title(label).subtitle(glib::markup_escape_text(url)).activatable(true).build();
                     row.add_suffix(&gtk::Image::from_icon_name("adw-external-link-symbolic"));
@@ -481,11 +481,11 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
                 }
                 Some(i) => {
                     let update = appstore::newer(&a.version, &i.app.version);
-                    main.set_label(if update { "Update" } else { "Open on Watch" });
+                    main.set_label(if update { "Update" } else { "Open on watch" });
                     main.set_visible(update || state.is_connected());
                     main.set_sensitive(update || state.is_connected());
                     second.set_visible(update && state.is_connected());
-                    second.set_label("Open on Watch");
+                    second.set_label("Open on watch");
                     remove.set_visible(true);
                 }
             }

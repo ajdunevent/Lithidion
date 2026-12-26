@@ -379,7 +379,7 @@ pub struct HealthPage {
 
 impl HealthPage {
     pub fn new(state: &Rc<State>) -> Rc<HealthPage> {
-        let empty = adw::StatusPage::builder().icon_name("lithidion-health-symbolic").title("No Profile").vexpand(true).build();
+        let empty = adw::StatusPage::builder().icon_name("lithidion-health-symbolic").title("No profile").vexpand(true).build();
 
         let steps = gtk::Label::builder().css_classes(["title-1", "numeric"]).build();
         let steps_caption = gtk::Label::builder().label("steps today").css_classes(["dim-label"]).build();
@@ -389,19 +389,19 @@ impl HealthPage {
         hero.append(&steps_caption);
         hero.append(&updated);
 
-        let off = adw::ActionRow::builder().title("Activity Tracking Is Off").visible(false).build();
+        let off = adw::ActionRow::builder().title("Activity tracking is off").visible(false).build();
         off.add_prefix(&gtk::Image::from_icon_name("lithidion-info-symbolic"));
 
         let today = adw::PreferencesGroup::builder().title("Today").build();
         let refresh = gtk::Button::builder()
             .icon_name("arrow-counterclockwise-symbolic")
-            .tooltip_text("Get the Latest From the Watch")
+            .tooltip_text("Get the latest from the watch")
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
         today.set_header_suffix(Some(&refresh));
         let (distance_row, distance) = value_row("Distance");
-        let (active_row, active) = value_row("Active Time");
+        let (active_row, active) = value_row("Active time");
         let (calories_row, calories) = value_row("Calories");
         let details = adw::ActionRow::builder().title("Details").activatable(true).build();
         details.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
@@ -412,12 +412,12 @@ impl HealthPage {
         today.add(&details);
 
         let sleep_group = adw::PreferencesGroup::builder().title("Sleep").build();
-        let (sleep, sleep_value) = value_row("Last Night");
+        let (sleep, sleep_value) = value_row("Last night");
         sleep.set_activatable(true);
         sleep.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
         sleep_group.add(&sleep);
 
-        let heart = adw::PreferencesGroup::builder().title("Heart Rate").build();
+        let heart = adw::PreferencesGroup::builder().title("Heart rate").build();
         let (heart_latest, heart_latest_value) = value_row("Latest");
         let (range_row, heart_range) = value_row("Today");
         let (resting_row, heart_resting) = value_row("Resting");
@@ -451,7 +451,7 @@ impl HealthPage {
         let activities = adw::PreferencesGroup::builder().title("Activities").build();
 
         let settings_group = adw::PreferencesGroup::new();
-        let settings_row = adw::ActionRow::builder().title("Health Settings").activatable(true).build();
+        let settings_row = adw::ActionRow::builder().title("Health settings").activatable(true).build();
         settings_row.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
         settings_group.add(&settings_row);
 
@@ -724,7 +724,7 @@ fn day_page(state: &Rc<State>, date: chrono::NaiveDate) -> adw::NavigationPage {
     let hourly_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card"]).build();
     hourly_box.append(&hourly_card);
     let (distance_row, distance_value) = value_row("Distance");
-    let (active_row, active_value) = value_row("Active Time");
+    let (active_row, active_value) = value_row("Active time");
     let (calories_row, calories_value) = value_row("Calories");
     let rows = adw::PreferencesGroup::new();
     rows.add(&distance_row);
@@ -755,8 +755,8 @@ fn day_page(state: &Rc<State>, date: chrono::NaiveDate) -> adw::NavigationPage {
         group.add(&outer);
         (group, line, axis, figure)
     };
-    let (heart, heart_line, heart_axis, heart_figure) = line_card("Heart Rate", HEART_RATE);
-    let (spo2, spo2_line, spo2_axis, spo2_figure) = line_card("Blood Oxygen", BLOOD_OXYGEN);
+    let (heart, heart_line, heart_axis, heart_figure) = line_card("Heart rate", HEART_RATE);
+    let (spo2, spo2_line, spo2_axis, spo2_figure) = line_card("Blood oxygen", BLOOD_OXYGEN);
 
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -833,7 +833,7 @@ const INTERVALS: [(Interval, &str); 4] =
 
 /// How far back the history is kept, for "Delete Older Than".
 const KEEP: [(&str, &str, i64); 4] =
-    [("month", "1 Month", 31), ("three", "3 Months", 92), ("six", "6 Months", 183), ("year", "1 Year", 366)];
+    [("month", "1 month", 31), ("three", "3 months", 92), ("six", "6 months", 183), ("year", "1 year", 366)];
 
 fn settings_page(state: &Rc<State>) -> adw::NavigationPage {
     let view = state.health.borrow().clone();
@@ -858,7 +858,7 @@ fn settings_page(state: &Rc<State>) -> adw::NavigationPage {
 
     if !settable {
         let note = adw::PreferencesGroup::new();
-        let row = adw::ActionRow::builder().title("Not Supported by This Firmware").build();
+        let row = adw::ActionRow::builder().title("Not supported by this firmware").build();
         row.add_prefix(&gtk::Image::from_icon_name("lithidion-info-symbolic"));
         note.add(&row);
         column.append(&note);
@@ -875,17 +875,17 @@ fn settings_page(state: &Rc<State>) -> adw::NavigationPage {
     };
 
     let tracking = adw::PreferencesGroup::builder().title("Tracking").build();
-    tracking.add(&switch("Activity Tracking", h.tracking, |h, on| h.tracking = on));
-    tracking.add(&switch("Activity Insights", h.activity_insights, |h, on| h.activity_insights = on));
-    tracking.add(&switch("Sleep Insights", h.sleep_insights, |h, on| h.sleep_insights = on));
+    tracking.add(&switch("Activity tracking", h.tracking, |h, on| h.tracking = on));
+    tracking.add(&switch("Activity insights", h.activity_insights, |h, on| h.activity_insights = on));
+    tracking.add(&switch("Sleep insights", h.sleep_insights, |h, on| h.sleep_insights = on));
     column.append(&tracking);
 
     if has_heart_rate {
-        let group = adw::PreferencesGroup::builder().title("Heart Rate").build();
-        let monitor = switch("Heart Rate Monitoring", h.heart_rate, |h, on| h.heart_rate = on);
+        let group = adw::PreferencesGroup::builder().title("Heart rate").build();
+        let monitor = switch("Heart rate monitoring", h.heart_rate, |h, on| h.heart_rate = on);
         let offered: Vec<(Interval, &str)> = INTERVALS.iter().copied().filter(|(i, _)| five || *i != Interval::Five).collect();
         let names: Vec<&str> = offered.iter().map(|(_, n)| *n).collect();
-        let every = adw::ComboRow::builder().title("Measure Every").model(&gtk::StringList::new(&names)).sensitive(settable).build();
+        let every = adw::ComboRow::builder().title("Measure every").model(&gtk::StringList::new(&names)).sensitive(settable).build();
         let selected = offered.iter().position(|(i, _)| *i == h.heart_rate_interval).unwrap_or(if five { 1 } else { 0 });
         every.set_selected(selected as u32);
         {
@@ -897,7 +897,7 @@ fn settings_page(state: &Rc<State>) -> adw::NavigationPage {
                 }
             });
         }
-        let during = switch("During Walks and Runs", h.heart_rate_during_activities, |h, on| h.heart_rate_during_activities = on);
+        let during = switch("During walks and runs", h.heart_rate_during_activities, |h, on| h.heart_rate_during_activities = on);
         monitor.bind_property("active", &every, "sensitive").sync_create().transform_to(move |_, on: bool| Some(on && settable)).build();
         monitor.bind_property("active", &during, "sensitive").sync_create().transform_to(move |_, on: bool| Some(on && settable)).build();
         group.add(&monitor);
@@ -907,11 +907,11 @@ fn settings_page(state: &Rc<State>) -> adw::NavigationPage {
     }
 
     let history = adw::PreferencesGroup::builder().title("History").build();
-    let kept = adw::ActionRow::builder().title("Kept Since").build();
+    let kept = adw::ActionRow::builder().title("Kept since").build();
     let kept_value = gtk::Label::builder().css_classes(["dim-label"]).build();
     kept.add_suffix(&kept_value);
-    let older = adw::ActionRow::builder().title("Delete Older History…").activatable(true).build();
-    let all = adw::ActionRow::builder().title("Delete All History…").activatable(true).css_classes(["error"]).build();
+    let older = adw::ActionRow::builder().title("Delete older history…").activatable(true).build();
+    let all = adw::ActionRow::builder().title("Delete all history…").activatable(true).css_classes(["error"]).build();
     history.add(&kept);
     history.add(&older);
     history.add(&all);
@@ -931,7 +931,7 @@ fn settings_page(state: &Rc<State>) -> adw::NavigationPage {
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&adw::HeaderBar::new());
     toolbar.set_content(Some(&scroller));
-    let page = adw::NavigationPage::builder().title("Health Settings").child(&toolbar).build();
+    let page = adw::NavigationPage::builder().title("Health settings").child(&toolbar).build();
     {
         let alive = page.downgrade();
         state.listen(move |e| {
@@ -947,10 +947,10 @@ fn settings_page(state: &Rc<State>) -> adw::NavigationPage {
     {
         let (state, page2) = (state.clone(), page.clone());
         older.connect_activated(move |_| {
-            let alert = adw::AlertDialog::new(Some("Delete Older History?"), None);
+            let alert = adw::AlertDialog::new(Some("Delete older history?"), None);
             alert.add_response("cancel", "Cancel");
             for (id, label, _) in KEEP {
-                alert.add_response(id, &format!("Older Than {label}"));
+                alert.add_response(id, &format!("Older than {label}"));
                 alert.set_response_appearance(id, adw::ResponseAppearance::Destructive);
             }
             alert.set_default_response(Some("cancel"));
@@ -968,7 +968,7 @@ fn settings_page(state: &Rc<State>) -> adw::NavigationPage {
     {
         let (state, page2) = (state.clone(), page.clone());
         all.connect_activated(move |_| {
-            let alert = adw::AlertDialog::new(Some("Delete All Health History?"), None);
+            let alert = adw::AlertDialog::new(Some("Delete all health history?"), None);
             alert.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
             alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
             alert.set_default_response(Some("cancel"));

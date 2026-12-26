@@ -2,6 +2,7 @@
 //! keeps one notification, replaced as more arrive until it is clicked, dismissed, or the window
 //! opens.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tokio::sync::mpsc;
 use zbus::zvariant::Value;
@@ -9,7 +10,7 @@ use zbus::zvariant::Value;
 const DEST: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Kind {
     Firmware,
     Apps,
@@ -71,26 +72,41 @@ impl Apps {
     }
 }
 
-/// Runs the notifications; a click sends its kind on `clicked`.
-pub fn spawn(clicked: mpsc::UnboundedSender<Kind>) -> mpsc::UnboundedSender<Alert> {
+/// The notifications posted, kept across restarts so a later service still knows them.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ids {
+    /// The one still showing for each kind, replaced by the next.
+    shown: HashMap<Kind, u32>,
+    /// Every one posted since the window last opened, for clicks that come after a close.
+    posted: HashMap<u32, Kind>,
+}
+
+#[derive(Debug)]
+pub enum Report {
+    Clicked(Kind),
+    Ids(Ids),
+}
+
+/// Runs the notifications, starting from `ids`.
+pub fn spawn(ids: Ids, reports: mpsc::UnboundedSender<Report>) -> mpsc::UnboundedSender<Alert> {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        if let Err(e) = run(rx, clicked).await {
+        if let Err(e) = run(rx, ids, reports).await {
             tracing::warn!(error = format!("{e:#}"), "no update notifications");
         }
     });
     tx
 }
 
-async fn run(mut alerts: mpsc::UnboundedReceiver<Alert>, clicked: mpsc::UnboundedSender<Kind>) -> zbus::Result<()> {
+async fn run(mut alerts: mpsc::UnboundedReceiver<Alert>, mut ids: Ids, reports: mpsc::UnboundedSender<Report>) -> zbus::Result<()> {
     use futures::StreamExt;
     let conn = zbus::Connection::session().await?;
     let proxy = zbus::Proxy::new(&conn, DEST, PATH, DEST).await?;
     let mut actions = proxy.receive_signal("ActionInvoked").await?;
     let mut closed = proxy.receive_signal("NotificationClosed").await?;
-    let mut shown: HashMap<Kind, u32> = HashMap::new();
     let mut apps = Apps::default();
     loop {
+        let before = ids.clone();
         tokio::select! {
             a = alerts.recv() => {
                 let Some(a) = a else { return Ok(()) };
@@ -101,42 +117,46 @@ async fn run(mut alerts: mpsc::UnboundedReceiver<Alert>, clicked: mpsc::Unbounde
                         (Kind::Apps, apps.message())
                     }
                     Alert::Clear => {
-                        for (_, id) in shown.drain() {
+                        for (_, id) in ids.shown.drain() {
                             let _: zbus::Result<()> = proxy.call("CloseNotification", &(id,)).await;
                         }
+                        ids.posted.clear();
                         apps = Apps::default();
+                        let _ = reports.send(Report::Ids(ids.clone()));
                         continue;
                     }
                 };
                 let hints: HashMap<&str, Value> = HashMap::from([("desktop-entry", Value::from(crate::APP_ID))]);
-                let replaces = shown.get(&kind).copied().unwrap_or(0);
+                let replaces = ids.shown.get(&kind).copied().unwrap_or(0);
                 let r: zbus::Result<u32> = proxy
                     .call("Notify", &("Lithidion", replaces, crate::APP_ID, summary.as_str(), "", vec!["default", "Open"], hints, -1i32))
                     .await;
                 match r {
                     Ok(id) => {
-                        shown.insert(kind, id);
+                        ids.shown.insert(kind, id);
+                        ids.posted.insert(id, kind);
                     }
                     Err(e) => tracing::warn!(error = %e, "update notification not shown"),
                 }
             }
             Some(m) = actions.next() => {
                 let Ok((id, action)) = m.body().deserialize::<(u32, String)>() else { continue };
-                if let Some(kind) = shown.iter().find(|(_, i)| **i == id).map(|(k, _)| *k) {
-                    if action == "default" {
-                        let _ = clicked.send(kind);
-                    }
+                if let (Some(kind), "default") = (ids.posted.get(&id).copied(), action.as_str()) {
+                    let _ = reports.send(Report::Clicked(kind));
                 }
             }
             Some(m) = closed.next() => {
                 let Ok((id, _reason)) = m.body().deserialize::<(u32, u32)>() else { continue };
-                if let Some(kind) = shown.iter().find(|(_, i)| **i == id).map(|(k, _)| *k) {
-                    shown.remove(&kind);
+                if let Some(kind) = ids.shown.iter().find(|(_, i)| **i == id).map(|(k, _)| *k) {
+                    ids.shown.remove(&kind);
                     if kind == Kind::Apps {
                         apps = Apps::default();
                     }
                 }
             }
+        }
+        if ids != before {
+            let _ = reports.send(Report::Ids(ids.clone()));
         }
     }
 }
@@ -144,6 +164,77 @@ async fn run(mut alerts: mpsc::UnboundedReceiver<Alert>, clicked: mpsc::Unbounde
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Needs a session bus of its own: `dbus-run-session -- cargo test -- --ignored clicks`.
+    #[tokio::test]
+    #[ignore]
+    async fn clicks_count_after_a_close_and_a_restart() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::time::Duration;
+        struct Server(AtomicU32);
+        #[zbus::interface(name = "org.freedesktop.Notifications")]
+        impl Server {
+            #[allow(clippy::too_many_arguments)]
+            fn notify(
+                &self,
+                _a: String,
+                _r: u32,
+                _i: String,
+                _s: String,
+                _b: String,
+                _ac: Vec<String>,
+                _h: HashMap<String, zbus::zvariant::OwnedValue>,
+                _t: i32,
+            ) -> u32 {
+                self.0.fetch_add(1, Ordering::Relaxed) + 1
+            }
+            fn close_notification(&self, _id: u32) {}
+            #[zbus(signal)]
+            async fn action_invoked(e: &zbus::object_server::SignalEmitter<'_>, id: u32, key: &str) -> zbus::Result<()>;
+            #[zbus(signal)]
+            async fn notification_closed(e: &zbus::object_server::SignalEmitter<'_>, id: u32, reason: u32) -> zbus::Result<()>;
+        }
+        let server = zbus::connection::Builder::session()
+            .unwrap()
+            .name(DEST)
+            .unwrap()
+            .serve_at(PATH, Server(AtomicU32::new(0)))
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        let emitter = zbus::object_server::SignalEmitter::new(&server, PATH).unwrap();
+        let tap = async |id: u32| {
+            // As servers do: the click, then the close, at once.
+            Server::action_invoked(&emitter, id, "default").await.unwrap();
+            Server::notification_closed(&emitter, id, 2).await.unwrap();
+        };
+        let next = async |rx: &mut mpsc::UnboundedReceiver<Report>| {
+            tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("no report").unwrap()
+        };
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let alerts = spawn(Ids::default(), tx);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        alerts.send(Alert::Firmware { watch: "Pebble".into(), tag: "v4.5".into() }).unwrap();
+        let Report::Ids(ids) = next(&mut rx).await else { panic!("no ids") };
+        for _ in 0..20 {
+            tap(1).await;
+            let mut clicked = false;
+            while let Ok(Some(r)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+                clicked |= matches!(r, Report::Clicked(Kind::Firmware));
+            }
+            assert!(clicked, "a click was lost");
+        }
+        drop(alerts);
+
+        // A later service, from the ids the first one saved.
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let _alerts = spawn(ids, tx);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tap(1).await;
+        assert!(matches!(next(&mut rx).await, Report::Clicked(Kind::Firmware)));
+    }
 
     #[test]
     fn messages_gather_until_acknowledged() {

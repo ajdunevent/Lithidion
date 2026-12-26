@@ -68,6 +68,17 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.2.2" date="2026-12-26">
+      <description>
+        <p>Pick which updates to install.</p>
+        <ul>
+          <li>The Apps tab lists the apps with updates, each with its versions and its own Update button, beside Update all</li>
+          <li>Apps with an update are marked on their thumbnails</li>
+          <li>Clicking an update notification reliably opens Lithidion, including after it restarts</li>
+          <li>Labels are in sentence case</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-26">
       <description>
         <p>Updates to Lithidion itself now go smoothly.</p>

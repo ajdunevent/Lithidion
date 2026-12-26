@@ -116,14 +116,14 @@ pub fn weather_page(state: &Rc<State>, nav: &adw::NavigationView) -> adw::Naviga
     let content = column();
     let source = adw::PreferencesGroup::builder().title("Source").build();
     let names: Vec<&str> = Provider::ALL.iter().map(|p| p.name()).collect();
-    let provider = adw::ComboRow::builder().title("Weather From").model(&gtk::StringList::new(&names)).build();
+    let provider = adw::ComboRow::builder().title("Weather from").model(&gtk::StringList::new(&names)).build();
     provider.set_selected(Provider::ALL.iter().position(|p| *p == current.borrow().provider).unwrap_or(0) as u32);
     provider.set_subtitle(current.borrow().provider.note());
     source.add(&provider);
     let places = adw::PreferencesGroup::builder().title("Places").build();
-    let here = adw::SwitchRow::builder().title("Current Location").active(current.borrow().here).build();
+    let here = adw::SwitchRow::builder().title("Current location").active(current.borrow().here).build();
     places.add(&here);
-    let add = adw::ActionRow::builder().title("Add a Place").activatable(true).build();
+    let add = adw::ActionRow::builder().title("Add a place").activatable(true).build();
     add.add_prefix(&gtk::Image::from_icon_name("lithidion-add-symbolic"));
     content.append(&source);
     content.append(&places);
@@ -218,7 +218,7 @@ fn search_page(chosen: impl Fn(Place) + 'static) -> adw::NavigationPage {
     content.append(&entry);
     content.append(&list);
     content.append(&status);
-    let page = page("Add a Place", &content);
+    let page = page("Add a place", &content);
     page.connect_shown({
         let entry = entry.clone();
         move |_| {

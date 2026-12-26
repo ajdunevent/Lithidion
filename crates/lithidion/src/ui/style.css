@@ -14,3 +14,4 @@
 .fade-start { background-image: linear-gradient(to right, @window_bg_color, alpha(@window_bg_color, 0.25)); }
 .fade-end { background-image: linear-gradient(to left, @window_bg_color, alpha(@window_bg_color, 0.25)); }
 .shot-placeholder { background-color: alpha(currentColor, 0.08); }
+.update-badge { margin: -4px; padding: 4px; border-radius: 999px; background: @accent_bg_color; color: @accent_fg_color; box-shadow: 0 0 0 2px @window_bg_color; }

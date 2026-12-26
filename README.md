@@ -22,7 +22,7 @@ window.
 **Watch**: your watch at a glance.
 
 - Connection state, battery, and PebbleOS version
-- About This Watch: model, finish, serial number, hardware, and firmware
+- About this watch: model, finish, serial number, hardware, and firmware
 - More than one watch: add watches and switch between them; one is connected at a time, and each
   keeps its own apps
 
@@ -35,9 +35,9 @@ release is out, with a notification on your device and the watch.
 
 **Apps**: watchfaces and apps from the Pebble and Rebble app stores, in one catalog, per watch. Apps
 with a phone side (PebbleKit JS) run it here, settings pages included; network access is off
-for each until you allow it. Installed apps are checked for updates daily in the background, with
-a count on the Apps tab and Update All, or updated automatically if you prefer; a notification says
-what is new or what was updated.
+for each until you allow it. Installed apps are checked for updates daily in the background. The
+Apps tab shows how many, marks each one, and lets you update them one by one or all at once, or
+they update automatically if you prefer; a notification says what is new or what was updated.
 
 **Notifications**: your device's notifications on the watch, with Dismiss and Mute from the
 watch. Each app is On, Off, or Always: during the device's Do Not Disturb or silent mode,
@@ -63,7 +63,7 @@ the device's volume.
 on watches with a sensor; steps and sleep by week, month, or year (monthly averages); and recent
 walks, runs, and workouts. Each day opens hour by hour: steps, the night's light and deep sleep,
 heart rate, and blood oxygen when the watch measured it. The
-history stays on the device, kept per profile, for as long as you like. Health Settings switch
+history stays on the device, kept per profile, for as long as you like. Health settings switch
 tracking and heart rate monitoring and delete old history; the profile holds height, weight,
 and age.
 
@@ -86,7 +86,7 @@ app installs from files, the latest recovery firmware, and restart into recovery
 ## Getting started
 
 1. Install Lithidion (below).
-2. Keep the watch nearby with Bluetooth on, and press **Add a Watch**.
+2. Keep the watch nearby with Bluetooth on, and press **Add a watch**.
 3. Pick your watch from the list and press **Pair**, then confirm the request on the watch.
 
 **Only one device should be paired with a watch at a time.** A watch paired again with another

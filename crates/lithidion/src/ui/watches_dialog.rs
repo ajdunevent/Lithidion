@@ -91,7 +91,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, toasts: &adw::
                 }
                 list.append(&row);
             }
-            let add_row = adw::ActionRow::builder().title("Add a Watch").activatable(true).sensitive(!busy).build();
+            let add_row = adw::ActionRow::builder().title("Add a watch").activatable(true).sensitive(!busy).build();
             if busy {
                 add_row.set_subtitle("Available once PebbleOS is installed");
             }
@@ -162,7 +162,7 @@ impl AddPage {
             .css_classes(["add-watch-icon"])
             .halign(gtk::Align::Center)
             .build();
-        let title = gtk::Label::builder().label("Add a Watch").css_classes(["title-2"]).build();
+        let title = gtk::Label::builder().label("Add a watch").css_classes(["title-2"]).build();
         let body = gtk::Label::builder()
             .label("Keep the watch nearby with Bluetooth on. Pairing finishes with a confirmation on the watch.")
             .wrap(true)
@@ -183,7 +183,7 @@ impl AddPage {
             .wrap_mode(gtk::pango::WrapMode::WordChar)
             .css_classes(["heading"])
             .build();
-        let again = gtk::Button::builder().label("Search Again").visible(false).css_classes(["flat"]).build();
+        let again = gtk::Button::builder().label("Search again").visible(false).css_classes(["flat"]).build();
         let search_row = gtk::Box::builder().spacing(10).margin_top(12).build();
         search_row.append(&spinner);
         search_row.append(&heading);
@@ -208,7 +208,7 @@ impl AddPage {
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&adw::HeaderBar::new());
         toolbar.set_content(Some(&scroller));
-        let page = adw::NavigationPage::builder().title("Add a Watch").tag("add").child(&toolbar).build();
+        let page = adw::NavigationPage::builder().title("Add a watch").tag("add").child(&toolbar).build();
 
         let pairing: Rc<RefCell<Option<String>>> = Rc::default();
         let found: Rc<RefCell<Vec<FoundWatch>>> = Rc::default();
@@ -252,10 +252,10 @@ impl AddPage {
                                 return;
                             }
                             let alert = adw::AlertDialog::new(
-                                Some("Factory Reset Recommended"),
+                                Some("Factory reset recommended"),
                                 Some("This watch is not in recovery firmware. A factory reset before pairing gives it a clean start."),
                             );
-                            alert.add_responses(&[("cancel", "Cancel"), ("pair", "Pair Anyway")]);
+                            alert.add_responses(&[("cancel", "Cancel"), ("pair", "Pair anyway")]);
                             alert.set_default_response(Some("cancel"));
                             alert.set_close_response("cancel");
                             alert.connect_response(None, move |_, r| {

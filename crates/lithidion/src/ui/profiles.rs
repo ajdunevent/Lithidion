@@ -45,7 +45,7 @@ pub fn details_group(current: &Rc<RefCell<HealthSettings>>) -> adw::PreferencesG
         });
     }
     let this_year = crate::host::Zone::now().year();
-    let born = spin("Year of Birth", (this_year - 120) as f64, (this_year - 1) as f64, h.birth_year.unwrap_or(this_year - 30) as f64);
+    let born = spin("Year of birth", (this_year - 120) as f64, (this_year - 1) as f64, h.birth_year.unwrap_or(this_year - 30) as f64);
     {
         let current = current.clone();
         born.connect_value_notify(move |r| current.borrow_mut().birth_year = Some(r.value() as i32));
@@ -120,7 +120,7 @@ pub fn chooser(state: &Rc<State>, menu: &gio::Menu, chosen: Rc<dyn Fn()>) -> adw
     let nav = adw::NavigationView::new();
     let list = adw::PreferencesGroup::new();
     let add_group = adw::PreferencesGroup::new();
-    let add = adw::ActionRow::builder().title("Add Profile").activatable(true).build();
+    let add = adw::ActionRow::builder().title("Add profile").activatable(true).build();
     add.add_prefix(&gtk::Image::from_icon_name("lithidion-add-symbolic"));
     add_group.add(&add);
     let content = column();
@@ -129,7 +129,7 @@ pub fn chooser(state: &Rc<State>, menu: &gio::Menu, chosen: Rc<dyn Fn()>) -> adw
     let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::builder().show_back_button(false).build();
     header.pack_end(
-        &gtk::MenuButton::builder().icon_name("lithidion-menu-symbolic").menu_model(menu).tooltip_text("Main Menu").primary(true).build(),
+        &gtk::MenuButton::builder().icon_name("lithidion-menu-symbolic").menu_model(menu).tooltip_text("Main menu").primary(true).build(),
     );
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&scrolled(&content)));
@@ -194,7 +194,7 @@ fn add_page(state: &Rc<State>, nav: &adw::NavigationView, chosen: Rc<dyn Fn()>) 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&scrolled(&content)));
-    let page = adw::NavigationPage::builder().title("Add Profile").child(&toolbar).build();
+    let page = adw::NavigationPage::builder().title("Add profile").child(&toolbar).build();
     {
         let create = create.clone();
         name.connect_changed(move |e| create.set_sensitive(!e.text().trim().is_empty()));
@@ -227,12 +227,12 @@ fn add_page(state: &Rc<State>, nav: &adw::NavigationView, chosen: Rc<dyn Fn()>) 
 pub fn edit(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let Some(id) = state.profile.get() else { return };
     let details = Rc::new(RefCell::new(state.health.borrow().as_ref().map(|v| v.settings.clone()).unwrap_or_default()));
-    let dialog = adw::Dialog::builder().title("Edit Profile").content_width(420).content_height(560).build();
+    let dialog = adw::Dialog::builder().title("Edit profile").content_width(420).content_height(560).build();
     let name = adw::EntryRow::builder().title("Name").text(state.profile_name().unwrap_or_default()).build();
     let name_group = adw::PreferencesGroup::new();
     name_group.add(&name);
     let delete_group = adw::PreferencesGroup::new();
-    let delete = adw::ActionRow::builder().title("Delete Profile…").activatable(true).css_classes(["error"]).build();
+    let delete = adw::ActionRow::builder().title("Delete profile…").activatable(true).css_classes(["error"]).build();
     delete_group.add(&delete);
     let content = column();
     let holder = details_box(&details);
@@ -284,8 +284,8 @@ pub fn edit(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
                     return;
                 }
                 let second =
-                    adw::AlertDialog::new(Some("This Cannot Be Undone"), Some(&format!("Delete {who} and everything kept for it?")));
-                second.add_responses(&[("cancel", "Cancel"), ("delete", "Delete Profile")]);
+                    adw::AlertDialog::new(Some("This cannot be undone"), Some(&format!("Delete {who} and everything kept for it?")));
+                second.add_responses(&[("cancel", "Cancel"), ("delete", "Delete profile")]);
                 second.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
                 second.set_default_response(Some("cancel"));
                 second.set_close_response("cancel");

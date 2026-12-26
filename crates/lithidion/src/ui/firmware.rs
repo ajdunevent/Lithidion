@@ -38,7 +38,7 @@ pub fn install(state: &State, source: FirmwareSource) {
 /// What the current or last install is: "PebbleOS", "Recovery Firmware" or "Firmware".
 pub fn what(state: &State) -> &'static str {
     match &*state.last_install.borrow() {
-        Some(FirmwareSource::LatestRecovery) => "Recovery Firmware",
+        Some(FirmwareSource::LatestRecovery) => "Recovery firmware",
         Some(FirmwareSource::File(_)) => "Firmware",
         _ => "PebbleOS",
     }
@@ -51,11 +51,11 @@ pub const WHAT_HAPPENS: &str =
 /// Picks a `.pbz` and asks before installing it.
 pub fn choose_file(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let filter = gtk::FileFilter::new();
-    filter.set_name(Some("Firmware Bundles"));
+    filter.set_name(Some("Firmware bundles"));
     filter.add_pattern("*.pbz");
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
-    let chooser = gtk::FileDialog::builder().title("Install Firmware").accept_label("Choose").filters(&filters).modal(true).build();
+    let chooser = gtk::FileDialog::builder().title("Install firmware").accept_label("Choose").filters(&filters).modal(true).build();
     let window = parent.as_ref().root().and_downcast::<gtk::Window>();
     let (state, parent) = (state.clone(), parent.as_ref().clone());
     chooser.open(window.as_ref(), gio::Cancellable::NONE, move |result| {
@@ -64,7 +64,7 @@ pub fn choose_file(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
         confirm(
             &state,
             &parent,
-            "Install This Firmware?",
+            "Install this firmware?",
             &format!("{name} is checked against the watch before anything is sent. {WHAT_HAPPENS}"),
             "Install",
             FirmwareSource::File(path),
