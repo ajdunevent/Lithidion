@@ -1,6 +1,6 @@
 # Lithidion backlog
 
-Items deferred on purpose, with what they wait for. Updated 2026-11-16.
+Items deferred on purpose, with what they wait for. Updated 2026-12-26.
 
 ## Before the first release
 
@@ -22,7 +22,7 @@ Items deferred on purpose, with what they wait for. Updated 2026-11-16.
 ## Watch tab
 
 - On the watch leaves out Album Art (Lithidion sends no album art yet), the menu highlight colours
-  (the official app holds them back: some values crash the watch), language, the background
+  (the official app holds them back: some values crash the watch), the background
   worker, and the debug settings (motion sensitivity, ambient light threshold).
 - On the watch shows no sign that a change is still waiting for the watch.
 
@@ -58,6 +58,24 @@ Items deferred on purpose, with what they wait for. Updated 2026-11-16.
   off, checks happen only while the window is open.
 - Hearts, the cloud locker, and timeline tokens need an account and are left out.
 - App permissions (the `app_permissions_support` word) are not sent.
+
+## Language packs
+
+- Not yet tried on a watch: listing, adding, removing, selecting, and updating, with and
+  without capability bit 28.
+- Watches without bit 28 cannot switch back to English while a pack is installed: the settings
+  key `language` might do it, but which firmware takes it is unknown.
+- A pack installed from a file is offered the official update for its locale, as in Core
+  Devices' app, since the watch does not say where a pack came from.
+
+## Timeline
+
+- Apps' own pins: PebbleKit JS requests to the timeline API (`timeline-api.rebble.io` or
+  `timeline-api.getpebble.com`, `/v1/user/pins`) are not turned into local pins, as the Pebble app
+  does (PUT or POST inserts, DELETE removes), so apps cannot put pins on the timeline. With them,
+  an app's pins would be removed when it is uninstalled.
+- Pins left by another phone cannot be removed one app at a time, as their IDs are not known;
+  Clear timeline in Advanced removes every pin and reminder.
 
 ## Notifications
 
@@ -118,6 +136,13 @@ Items deferred on purpose, with what they wait for. Updated 2026-11-16.
   manifest's build-options). The aarch64 one, ARMv8.2 with dot product, leaves out Cortex-A53
   phones (PinePhone, Librem 5); one build for all would need ggml's per-CPU variants, loaded at
   run time.
+
+## Developer connection
+
+- The SDK's `pebble` tool can reach a watch through the phone app (`pebble install --phone <ip>`,
+  `pebble logs`, `pebble screenshot`), which relays its commands over Bluetooth; Lithidion offers
+  no such server. One would be off by default and on only while asked for, as the protocol has
+  no authentication: anyone on the network could install apps while it runs.
 
 ## PebbleKit JS
 

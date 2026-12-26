@@ -14,6 +14,8 @@ fn value_row(title: &str) -> (adw::ActionRow, gtk::Label) {
     (row, value)
 }
 
+const CLEAR_TIMELINE: &str = "Every pin and reminder, then the calendar's are sent again";
+
 fn action_row(title: &str, subtitle: &str, button: &str, destructive: bool) -> (adw::ActionRow, gtk::Button) {
     let row = adw::ActionRow::builder().title(title).build();
     if !subtitle.is_empty() {
@@ -70,7 +72,8 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let (ping_row, ping) = action_row("Ping", "", "Ping", false);
     let (time_row, time) = action_row("Send time", "", "Send", false);
     let (reboot_row, reboot) = action_row("Restart watch", "", "Restart", true);
-    for r in [&ping_row, &time_row, &reboot_row] {
+    let (timeline_row, timeline) = action_row("Clear timeline", CLEAR_TIMELINE, "Clear…", true);
+    for r in [&ping_row, &time_row, &timeline_row, &reboot_row] {
         actions.add(r);
     }
     page.add(&actions);
@@ -78,6 +81,8 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let diag_group = adw::PreferencesGroup::builder().title("Diagnostics").build();
     let (logs_row, logs) = action_row("Save watch logs", "", "Save…", false);
     let (dump_row, dump) = action_row("Save core dump", "", "Save…", false);
+    let (shot_row, shot) = action_row("Save screenshot", "", "Save…", false);
+    diag_group.add(&shot_row);
     diag_group.add(&logs_row);
     diag_group.add(&dump_row);
     page.add(&diag_group);
@@ -145,6 +150,23 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
         });
     }
     {
+        let (state, d, row) = (state.clone(), dialog.clone(), timeline_row.clone());
+        timeline.connect_clicked(move |b| {
+            let (state, b, row) = (state.clone(), b.clone(), row.clone());
+            confirm(
+                &d,
+                "Clear the timeline?",
+                "Every pin and reminder on the watch is removed, including those from other phones and apps. Your calendar's are sent again.",
+                "Clear",
+                move || {
+                    b.set_sensitive(false);
+                    row.set_subtitle("Clearing…");
+                    state.send(Command::ClearTimeline)
+                },
+            );
+        });
+    }
+    {
         let (state, d) = (state.clone(), dialog.clone());
         prf.connect_clicked(move |_| {
             let state = state.clone();
@@ -166,6 +188,10 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let caps_rows: Rc<std::cell::RefCell<Vec<adw::ActionRow>>> = Rc::default();
     // Set once the watch restarts after an install, to say it worked when it is back.
     let restarted = Rc::new(std::cell::Cell::new(false));
+    {
+        let (state, row) = (state.clone(), shot_row.clone());
+        shot.connect_clicked(move |b| choose_screenshot_file(&state, b, &row));
+    }
     for (kind, button) in [(Diagnostic::Logs, &logs), (Diagnostic::CoreDump, &dump)] {
         let (state, saving) = (state.clone(), saving.clone());
         button.connect_clicked(move |b| choose_diagnostic_file(&state, b, kind, &saving));
@@ -185,7 +211,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
             let connected = matches!(link, LinkState::Connected);
             pbw.set_sensitive(state.active.get().is_some());
             let busy = state.firmware.borrow().is_busy();
-            for b in [&ping, &time, &reboot, &prf, &file, &latest_prf] {
+            for b in [&ping, &time, &timeline, &shot, &reboot, &prf, &file, &latest_prf] {
                 b.set_sensitive(connected && !busy);
             }
             logs.set_sensitive(connected && !busy && !saving.borrow().contains(&Diagnostic::Logs));
@@ -243,10 +269,10 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
                 }
                 Update::Failed(e) => {
                     restarted.set(false);
-                    Some((format!("{what} Was Not Installed"), super::state::sentence(e), None, false))
+                    Some((format!("{what} was not installed"), super::state::sentence(e), None, false))
                 }
                 _ if restarted.get() && connected => {
-                    Some((format!("{what} Installed"), "The watch has restarted.".to_string(), None, false))
+                    Some((format!("{what} installed"), "The watch has restarted.".to_string(), None, false))
                 }
                 _ => None,
             };
@@ -304,6 +330,20 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
                 drop(saving);
                 refresh();
             }
+            if let Event::Screenshot(error) = e {
+                shot_row.set_subtitle(&match error {
+                    None => "Saved".to_string(),
+                    Some(e) => glib::markup_escape_text(&super::state::sentence(e)).to_string(),
+                });
+                refresh();
+            }
+            if let Event::TimelineCleared(error) = e {
+                timeline_row.set_subtitle(&match error {
+                    None => "Cleared".to_string(),
+                    Some(e) => glib::markup_escape_text(&super::state::sentence(e)).to_string(),
+                });
+                refresh();
+            }
             if matches!(e, Event::Watches { .. } | Event::Link(_) | Event::Session(_) | Event::Firmware(_) | Event::Apps(_)) {
                 refresh();
             }
@@ -330,6 +370,52 @@ fn choose_diagnostic_file(state: &Rc<State>, button: &gtk::Button, kind: Diagnos
             state.send(Command::SaveDiagnostic(kind, path));
         }
     });
+}
+
+fn choose_screenshot_file(state: &Rc<State>, button: &gtk::Button, row: &adw::ActionRow) {
+    let name = chrono::Local::now().format("pebble-screenshot-%Y-%m-%d-%H%M%S.png").to_string();
+    let chooser = gtk::FileDialog::builder().title("Save screenshot").accept_label("Save").initial_name(name).modal(true).build();
+    if let Some(folder) = state.pref(|p| p.screenshot_folder.clone()) {
+        chooser.set_initial_folder(Some(&gio::File::for_path(folder)));
+    }
+    let window = button.root().and_downcast::<gtk::Window>();
+    let (state, button, row) = (state.clone(), button.clone(), row.clone());
+    chooser.save(window.as_ref(), gio::Cancellable::NONE, move |result| {
+        let Some(path) = result.ok().and_then(|f| f.path()) else { return };
+        button.set_sensitive(false);
+        row.set_subtitle("Saving…");
+        glib::spawn_future_local(async move {
+            let folder = host_path(&path).await.and_then(|p| p.parent().map(Into::into));
+            state.send(Command::SaveScreenshot { path, folder });
+        });
+    });
+}
+
+/// Where a file chosen through the portal really is. Under Flatpak the chooser gives a path in
+/// the document portal, which does not name the folder.
+async fn host_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let doc = glib::user_runtime_dir().join("doc");
+    let Ok(rest) = path.strip_prefix(&doc) else { return Some(path.to_path_buf()) };
+    let id = rest.components().next()?.as_os_str().to_str()?.to_string();
+    let conn = zbus::Connection::session().await.ok()?;
+    let reply = conn
+        .call_method(
+            Some("org.freedesktop.portal.Documents"),
+            "/org/freedesktop/portal/documents",
+            Some("org.freedesktop.portal.Documents"),
+            "GetHostPaths",
+            &(vec![id.as_str()],),
+        )
+        .await
+        .map_err(|e| tracing::info!(error = %e, "the real folder is not known"))
+        .ok()?;
+    let paths: std::collections::HashMap<String, Vec<u8>> = reply.body().deserialize().ok()?;
+    let mut bytes = paths.get(&id)?.clone();
+    if bytes.last() == Some(&0) {
+        bytes.pop();
+    }
+    use std::os::unix::ffi::OsStringExt;
+    Some(std::ffi::OsString::from_vec(bytes).into())
 }
 
 fn percent(f: f64) -> String {

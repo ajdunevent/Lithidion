@@ -8,6 +8,7 @@ mod apps_page;
 mod firmware;
 mod health_page;
 mod images;
+mod languages;
 mod locale;
 mod notifications_page;
 mod phone_data;

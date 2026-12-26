@@ -92,6 +92,11 @@ them. Each app release and firmware tag is notified once (`update_notified:{watc
 
 ## Flatpak
 
+The read-only `host-os`, Flatpak export, `xdg-data/applications`, and `xdg-data/icons`
+permissions are for notification apps' icons: both programs add those folders to `XDG_DATA_DIRS`
+at startup (`host::see_installed_apps`), and an app's icon is read from its desktop entry as a
+file, as GIO leaves out entries whose program is not in the sandbox.
+
 `build-aux/dev.sh` asks for the architecture (this machine, the other one of x86_64 and aarch64,
 or both), whether to write a `.flatpak` file to `dist/`, install it for the current user, or both,
 and which build profile to use: fast release (the `release-dev` profile: optimised, no LTO,

@@ -249,9 +249,12 @@ fn snapshot() -> Vec<Event> {
                 places: vec![crate::backend::weather::Place { name: "Portland, Oregon".into(), latitude: 45.52, longitude: -122.68 }],
             },
             network: Vec::new(),
+            screenshot_folder: None,
             auto_update_apps: false,
             notify_firmware: true,
             notify_app_updates: true,
+            auto_update_languages: false,
+            notify_language_updates: true,
         })),
     ]
 }
@@ -287,7 +290,7 @@ fn health() -> View {
             Session { kind: SessionKind::Run, start: walk.start - 86_400, seconds: 1500, steps: 4100, distance_m: 4200, ..walk },
         ],
         span: Some((midnight - 40 * 86_400, midnight + 13 * 3600)),
-        settings: Default::default(),
+        settings: crate::settings::HealthSettings { step_goal: Some(8000), sleep_goal: Some(7 * 3600 + 1800), ..Default::default() },
         has_heart_rate: true,
         five_minutes: true,
         settable: true,

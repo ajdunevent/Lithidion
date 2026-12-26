@@ -18,7 +18,12 @@
         "--system-talk-name=org.freedesktop.timedate1",
         "--system-talk-name=org.freedesktop.hostname1",
         "--socket=session-bus",
-        "--socket=pulseaudio"
+        "--socket=pulseaudio",
+        "--filesystem=host-os:ro",
+        "--filesystem=/var/lib/flatpak/exports/share:ro",
+        "--filesystem=xdg-data/flatpak/exports/share:ro",
+        "--filesystem=xdg-data/applications:ro",
+        "--filesystem=xdg-data/icons:ro"
     ],
     "build-options": {
         "append-path": "/usr/lib/sdk/rust-stable/bin",

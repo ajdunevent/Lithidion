@@ -33,6 +33,11 @@ same history.
 **PebbleOS**: installs PebbleOS on a new watch while you add it, and offers updates when a new
 release is out, with a notification on your device and the watch.
 
+**Languages**: the watch's language, from Core Devices' translations, packs that add characters
+to English, the Rebble archive, or a file. Watches with recent PebbleOS keep up to four and
+switch between them. Translations are checked for updates daily, offered like app updates, or
+installed automatically if you prefer.
+
 **Apps**: watchfaces and apps from the Pebble and Rebble app stores, in one catalog, per watch. Apps
 with a phone side (PebbleKit JS) run it here, settings pages included; network access is off
 for each until you allow it. Installed apps are checked for updates daily in the background. The
@@ -107,11 +112,15 @@ Everything stays on your device, in `~/.local/share/lithidion/` (or
 this device and sent only to your watch; their history stays on it for a week. Calendar
 events go only to the watch, and contacts are read only to put a name to a caller. Health data
 comes from the watch and stays on the device, and so does dictation: speech is transcribed on this
-device and the text goes only to the watch. Lithidion goes online for four things:
+device and the text goes only to the watch. Lithidion goes online for five things:
 
 - **PebbleOS**: when a watch connects, it looks at the latest release on
   [GitHub](https://github.com/coredevices/PebbleOS/releases), and downloads one only when you
   install it.
+- **Languages**: once a day, and when you add a language, it reads the list of language packs
+  on [GitHub](https://github.com/coredevices/pebbleos-translations/releases), and downloads a
+  pack only when you add or update one. Archived packs come from where the list points, such as
+  the Rebble archive.
 - **Weather**: the forecast for your places comes from the service you pick, which receives
   their coordinates. Place search uses Open-Meteo. Your current location is used only if you
   allow it, through the system's location permission.

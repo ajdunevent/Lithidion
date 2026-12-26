@@ -68,6 +68,20 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.3.0" date="2026-12-26">
+      <description>
+        <p>Choose your watch's language, and set daily goals.</p>
+        <ul>
+          <li>Language in On the watch: add translations, more characters for English, or packs from the Rebble archive or a file; switch between up to four on recent PebbleOS</li>
+          <li>Language updates are checked daily, offered like app updates, or installed automatically, with their own notification setting</li>
+          <li>Daily step and sleep goals in each profile, shown on the health charts</li>
+          <li>Save a screenshot of the watch from Advanced</li>
+          <li>Clear the watch's timeline from Advanced</li>
+          <li>Notification settings show the system's app icons</li>
+          <li>The app view's buttons fit on a phone</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-26">
       <description>
         <p>Pick which updates to install.</p>

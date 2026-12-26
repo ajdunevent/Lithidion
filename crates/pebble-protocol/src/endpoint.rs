@@ -25,6 +25,7 @@ pub const APP_REORDER: u16 = 0xABCD;
 pub const AUDIO_STREAM: u16 = 10000;
 pub const VOICE_CONTROL: u16 = 11000;
 pub const GET_BYTES: u16 = 9000;
+pub const SCREENSHOT: u16 = 8000;
 
 /// A short name for logs.
 pub fn name(endpoint: u16) -> &'static str {
@@ -42,6 +43,7 @@ pub fn name(endpoint: u16) -> &'static str {
         PING => "ping",
         LOG_DUMP => "log-dump",
         GET_BYTES => "get-bytes",
+        SCREENSHOT => "screenshot",
         RESET => "reset",
         FACTORY_REGISTRY => "factory-registry",
         APP_FETCH => "app-fetch",

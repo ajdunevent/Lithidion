@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 const SEXES: [(Sex, &str); 3] = [(Sex::Female, "Female"), (Sex::Male, "Male"), (Sex::Other, "Other")];
 
-/// Height, weight, year of birth, and sex, written into `current` as they change.
+/// Height, weight, year of birth, sex, and daily goals, written into `current` as they change.
 pub fn details_group(current: &Rc<RefCell<HealthSettings>>) -> adw::PreferencesGroup {
     let imperial = crate::units::imperial();
     let h = current.borrow().clone();
@@ -61,7 +61,31 @@ pub fn details_group(current: &Rc<RefCell<HealthSettings>>) -> adw::PreferencesG
             }
         });
     }
-    for r in [height.upcast_ref::<gtk::Widget>(), weight.upcast_ref(), born.upcast_ref(), sex.upcast_ref()] {
+    let steps = spin("Daily step goal", 0.0, 100_000.0, h.step_goal.unwrap_or(0) as f64);
+    steps.adjustment().set_step_increment(500.0);
+    steps.adjustment().set_page_increment(1000.0);
+    steps.set_subtitle("0 for none");
+    {
+        let current = current.clone();
+        steps.connect_value_notify(move |r| current.borrow_mut().step_goal = Some(r.value() as u32).filter(|&v| v > 0));
+    }
+    let sleep = spin("Daily sleep goal", 0.0, 16.0, h.sleep_goal.unwrap_or(0) as f64 / 3600.0);
+    sleep.set_digits(1);
+    sleep.adjustment().set_step_increment(0.5);
+    sleep.adjustment().set_page_increment(1.0);
+    sleep.set_subtitle("Hours, 0 for none");
+    {
+        let current = current.clone();
+        sleep.connect_value_notify(move |r| current.borrow_mut().sleep_goal = Some((r.value() * 3600.0).round() as u32).filter(|&v| v > 0));
+    }
+    for r in [
+        height.upcast_ref::<gtk::Widget>(),
+        weight.upcast_ref(),
+        born.upcast_ref(),
+        sex.upcast_ref(),
+        steps.upcast_ref(),
+        sleep.upcast_ref(),
+    ] {
         group.add(r);
     }
     group

@@ -151,6 +151,18 @@ pub(super) async fn apply_keyed(
     Ok(changes)
 }
 
+/// Empties the watch's pins and reminders, including other phones' and apps', then sends the
+/// calendar's again.
+pub async fn clear_timeline(protocol: &Protocol, db: &Db, watch: WatchId) -> Result<()> {
+    for database in [Database::Reminders, Database::Pins] {
+        match blob(protocol, |t| blobdb::clear(t, database)).await? {
+            Status::Success => lock(db).forget_sent_items_in(watch, database as u8)?,
+            s => anyhow::bail!("the watch did not clear its {database:?} ({s:?})"),
+        }
+    }
+    sync_calendar(protocol, db, watch).await
+}
+
 /// Brings the watch's calendar pins and reminders in line with the chosen calendars.
 pub async fn sync_calendar(protocol: &Protocol, db: &Db, watch: WatchId) -> Result<()> {
     let chosen = settings::calendars(&lock(db));

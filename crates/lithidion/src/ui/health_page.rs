@@ -111,6 +111,8 @@ struct Chart {
     bottom: gtk::Box,
     bars: Rc<RefCell<Vec<f64>>>,
     highlight: Rc<Cell<Option<usize>>>,
+    /// A dashed line at this height; bars that reach it are the full colour, the others faded.
+    goal: Rc<Cell<Option<f64>>>,
 }
 
 impl Chart {
@@ -119,15 +121,20 @@ impl Chart {
         let (top, bottom) = (row(), row());
         let bars: Rc<RefCell<Vec<f64>>> = Rc::default();
         let highlight: Rc<Cell<Option<usize>>> = Rc::default();
+        let goal: Rc<Cell<Option<f64>>> = Rc::default();
         let area = gtk::DrawingArea::builder().content_height(height).hexpand(true).build();
         {
-            let (bars, highlight) = (bars.clone(), highlight.clone());
+            let (bars, highlight, goal) = (bars.clone(), highlight.clone(), goal.clone());
             area.set_draw_func(move |_, cr, width, height| {
                 let bars = bars.borrow();
                 let slot = width as f64 / bars.len().max(1) as f64;
                 let bar = (slot * if bars.len() > 12 { 0.65 } else { 0.5 }).min(28.0);
                 for (i, &v) in bars.iter().enumerate() {
-                    paint(cr, colour, if highlight.get() == Some(i) { 1.0 } else { 0.5 });
+                    let full = match goal.get() {
+                        Some(g) => v > 0.0 && v >= g,
+                        None => highlight.get() == Some(i),
+                    };
+                    paint(cr, colour, if full { 1.0 } else { 0.5 });
                     let h = (v * height as f64).max(if v > 0.0 { 3.0 } else { 1.0 });
                     let x = slot * i as f64 + (slot - bar) / 2.0;
                     let r = (bar / 2.0).min(6.0).min(h / 2.0);
@@ -141,17 +148,27 @@ impl Chart {
                     cr.close_path();
                     let _ = cr.fill();
                 }
+                if let Some(g) = goal.get() {
+                    let y = (height as f64 * (1.0 - g)).round() + 0.5;
+                    paint(cr, colour, 0.9);
+                    cr.set_line_width(1.0);
+                    cr.set_dash(&[4.0, 3.0], 0.0);
+                    cr.move_to(0.0, y);
+                    cr.line_to(width as f64, y);
+                    let _ = cr.stroke();
+                    cr.set_dash(&[], 0.0);
+                }
             });
         }
         let widget = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_top(12).margin_bottom(12).build();
         widget.append(&top);
         widget.append(&area);
         widget.append(&bottom);
-        Chart { widget, area, top, bottom, bars, highlight }
+        Chart { widget, area, top, bottom, bars, highlight, goal }
     }
 
-    /// `bars` from 0 to 1. `values`: one a bar, or none. `labels`: text and tooltip.
-    fn set(&self, bars: Vec<f64>, values: &[String], labels: &[(String, String)], highlight: Option<usize>) {
+    /// `bars` and `goal` from 0 to 1. `values`: one a bar, or none. `labels`: text and tooltip.
+    fn set(&self, bars: Vec<f64>, values: &[String], labels: &[(String, String)], highlight: Option<usize>, goal: Option<f64>) {
         clear(&self.top);
         clear(&self.bottom);
         self.top.set_visible(!values.is_empty());
@@ -173,6 +190,7 @@ impl Chart {
         }
         *self.bars.borrow_mut() = bars;
         self.highlight.set(highlight);
+        self.goal.set(goal);
         self.area.queue_draw();
     }
 
@@ -583,23 +601,25 @@ impl HealthPage {
             Range::Month => bars.chunks(6).map(|c| (super::locale::month_day(c[0].date), String::new())).collect(),
             Range::Year => bars.iter().map(|d| (initial(&super::locale::month_short(d.date)), super::locale::month_year(d.date))).collect(),
         };
-        // Each chart, its average, its value, and the value as a bar and as the average show it.
-        type Series<'a> = (&'a Chart, &'a gtk::Label, fn(&Day) -> u32, fn(u32) -> String, fn(u32) -> String);
+        let settings = self.state.health.borrow().as_ref().map(|v| v.settings.clone()).unwrap_or_default();
+        // Each chart, its average, its goal, its value, and the value as a bar and as the average show it.
+        type Series<'a> = (&'a Chart, &'a gtk::Label, Option<u32>, fn(&Day) -> u32, fn(u32) -> String, fn(u32) -> String);
         let charts: [Series; 2] = [
-            (&self.steps_chart, &self.steps_average, |d| d.steps, short, grouped),
-            (&self.sleep_chart, &self.sleep_average, |d| d.sleep, |s| format!("{:.1}h", s as f64 / 3600.0), duration),
+            (&self.steps_chart, &self.steps_average, settings.step_goal, |d| d.steps, short, grouped),
+            (&self.sleep_chart, &self.sleep_average, settings.sleep_goal, |d| d.sleep, |s| format!("{:.1}h", s as f64 / 3600.0), duration),
         ];
-        for (chart, average, value, text, long) in charts {
-            let max = bars.iter().map(value).max().unwrap_or(0).max(1) as f64;
+        for (chart, average, goal, value, text, long) in charts {
+            let max = bars.iter().map(value).max().unwrap_or(0).max(goal.unwrap_or(0)).max(1) as f64;
             let values: Vec<String> = if range == Range::Week {
                 bars.iter().map(|d| if value(d) == 0 { String::new() } else { text(value(d)) }).collect()
             } else {
                 Vec::new()
             };
-            chart.set(bars.iter().map(|d| value(d) as f64 / max).collect(), &values, &labels, last);
+            chart.set(bars.iter().map(|d| value(d) as f64 / max).collect(), &values, &labels, last, goal.map(|g| g as f64 / max));
             let recorded: Vec<u32> = bars.iter().map(value).filter(|&v| v > 0).collect();
             let mean = recorded.iter().sum::<u32>().checked_div(recorded.len() as u32);
-            average.set_label(&mean.map(|m| format!("Average {}", long(m))).unwrap_or_default());
+            let text = [mean.map(|m| format!("Average {}", long(m))), goal.map(|g| format!("goal {}", long(g)))];
+            average.set_label(&text.into_iter().flatten().collect::<Vec<_>>().join(" · "));
         }
         *self.shown.borrow_mut() = bars.to_vec();
     }
@@ -785,7 +805,7 @@ fn day_page(state: &Rc<State>, date: chrono::NaiveDate) -> adw::NavigationPage {
         let max = d.hourly.iter().copied().max().unwrap_or(0).max(1) as f64;
         let now = Local::now();
         let current = (d.date == now.date_naive()).then(|| chrono::Timelike::hour(&now) as usize);
-        hourly.set(d.hourly.iter().map(|&h| h as f64 / max).collect(), &[], &hour_labels(d.bounds), current);
+        hourly.set(d.hourly.iter().map(|&h| h as f64 / max).collect(), &[], &hour_labels(d.bounds), current, None);
         distance_value.set_label(&distance(d.totals.distance_m, imperial));
         active_value.set_label(&duration(d.totals.active_minutes * 60));
         calories_value.set_label(&format!("{} kcal", grouped(d.totals.active_kcal + d.totals.resting_kcal)));

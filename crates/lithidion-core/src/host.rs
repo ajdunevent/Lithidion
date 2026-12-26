@@ -174,6 +174,31 @@ pub fn noun() -> &'static str {
     NOUN.get().copied().unwrap_or("device")
 }
 
+/// Under Flatpak, adds the system's and the user's app folders to the places searched for app
+/// entries and icons, after the sandbox's own. Called first thing, before any thread starts.
+pub fn see_installed_apps() {
+    if !std::path::Path::new("/.flatpak-info").exists() {
+        return;
+    }
+    let home = glib::home_dir();
+    let extra = [
+        std::path::PathBuf::from("/run/host/usr/share"),
+        "/var/lib/flatpak/exports/share".into(),
+        home.join(".local/share/flatpak/exports/share"),
+        home.join(".local/share"),
+    ];
+    let mut dirs: Vec<std::path::PathBuf> =
+        std::env::var_os("XDG_DATA_DIRS").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
+    for d in extra {
+        if d.is_dir() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    if let Ok(v) = std::env::join_paths(dirs) {
+        std::env::set_var("XDG_DATA_DIRS", v);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

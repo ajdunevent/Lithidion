@@ -163,10 +163,23 @@ pub const RESPECT_SILENCE_KEY: &[u8] = b"notifRespectPhoneSilence\0";
 pub fn desktop_icon(app_id: &str) -> Option<String> {
     use gio::prelude::*;
     let id = format!("{app_id}.desktop");
-    let info = gio::AppInfo::all().into_iter().find(|a| a.id().as_deref() == Some(id.as_str()))?;
+    let Some(info) = gio::AppInfo::all().into_iter().find(|a| a.id().as_deref() == Some(id.as_str())) else {
+        return entry_icon(&id);
+    };
     let text = info.icon()?.to_string()?.to_string();
     // A themed icon with fallbacks reads ". GThemedIcon name fallback…".
     Some(text.strip_prefix(". GThemedIcon ").and_then(|t| t.split(' ').next()).unwrap_or(&text).to_string())
+}
+
+/// The Icon key of a desktop entry read as a file. GIO leaves out entries whose program is not
+/// in the sandbox, as with the system's own apps under Flatpak.
+fn entry_icon(id: &str) -> Option<String> {
+    let dirs = std::iter::once(glib::user_data_dir()).chain(glib::system_data_dirs());
+    dirs.map(|d| d.join("applications").join(id)).filter(|p| p.is_file()).find_map(|p| {
+        let file = glib::KeyFile::new();
+        file.load_from_file(&p, glib::KeyFileFlags::NONE).ok()?;
+        file.string("Desktop Entry", "Icon").ok().map(|s| s.to_string()).filter(|s| !s.is_empty())
+    })
 }
 
 /// An icon name is kept as it is; an image file is scaled to 64 px and copied to the cache, as

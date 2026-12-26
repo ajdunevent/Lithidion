@@ -37,6 +37,10 @@ pub struct State {
     pub notify_history: RefCell<Vec<NotifyEntry>>,
     /// The active profile's health summary.
     pub health: RefCell<Option<Box<crate::backend::health::View>>>,
+    /// The active watch's language packs.
+    pub languages: RefCell<Option<Box<crate::backend::languages::View>>>,
+    /// The official packs, or why they could not be listed; `None` until asked for.
+    pub language_offers: RefCell<Option<Result<Vec<crate::backend::languages::Offer>, String>>>,
     /// The active watch's own settings.
     pub watch_prefs: RefCell<Option<Box<crate::backend::watch_prefs::View>>>,
     pub profiles: RefCell<Vec<crate::backend::ProfileInfo>>,
@@ -69,6 +73,8 @@ impl State {
             notify_apps: RefCell::default(),
             notify_history: RefCell::default(),
             health: RefCell::default(),
+            languages: RefCell::default(),
+            language_offers: RefCell::default(),
             watch_prefs: RefCell::default(),
             profiles: RefCell::default(),
             profile: Cell::new(None),
@@ -109,6 +115,8 @@ impl State {
             Event::NotifyHistory(list) => *self.notify_history.borrow_mut() = list.clone(),
             Event::Health(v) => *self.health.borrow_mut() = v.clone(),
             Event::WatchPrefs(v) => *self.watch_prefs.borrow_mut() = Some(v.clone()),
+            Event::Languages(v) => *self.languages.borrow_mut() = Some(v.clone()),
+            Event::LanguageOffers(o) => *self.language_offers.borrow_mut() = Some(o.clone()),
             Event::Profiles { list, active } => {
                 *self.profiles.borrow_mut() = list.clone();
                 self.profile.set(*active);

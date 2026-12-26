@@ -26,6 +26,7 @@ pub struct NotificationsPage {
     quiet: adw::ActionRow,
     firmware: adw::SwitchRow,
     app_updates: adw::SwitchRow,
+    language_updates: adw::SwitchRow,
     apps: adw::PreferencesGroup,
     recent: adw::PreferencesGroup,
     clear: gtk::Button,
@@ -45,8 +46,10 @@ impl NotificationsPage {
         let updates = adw::PreferencesGroup::builder().title("Updates").build();
         let firmware = adw::SwitchRow::builder().title("Notify when new firmware is available").build();
         let app_updates = adw::SwitchRow::builder().build();
+        let language_updates = adw::SwitchRow::builder().build();
         updates.add(&firmware);
         updates.add(&app_updates);
+        updates.add(&language_updates);
         let apps = adw::PreferencesGroup::builder().title("Apps").build();
         let recent = adw::PreferencesGroup::builder().title("Recent").build();
         let clear = gtk::Button::builder().label("Clear").valign(gtk::Align::Center).css_classes(["flat"]).build();
@@ -72,6 +75,7 @@ impl NotificationsPage {
             quiet,
             firmware,
             app_updates,
+            language_updates,
             apps,
             recent,
             clear,
@@ -89,6 +93,7 @@ impl NotificationsPage {
         for (row, which) in [
             (&page.firmware, crate::settings::UpdateSetting::NotifyFirmware),
             (&page.app_updates, crate::settings::UpdateSetting::NotifyAppUpdates),
+            (&page.language_updates, crate::settings::UpdateSetting::NotifyLanguageUpdates),
         ] {
             let (state, page2) = (state.clone(), Rc::downgrade(&page));
             row.connect_active_notify(move |row| {
@@ -133,7 +138,13 @@ impl NotificationsPage {
         self.enabled.set_active(state.notifications_enabled.get());
         self.firmware.set_active(state.pref(|p| p.notify_firmware));
         self.app_updates.set_active(state.pref(|p| p.notify_app_updates));
+        self.language_updates.set_active(state.pref(|p| p.notify_language_updates));
         self.updating.set(false);
+        self.language_updates.set_title(if state.pref(|p| p.auto_update_languages) {
+            "Notify when language updates are installed"
+        } else {
+            "Notify when language updates are available"
+        });
         self.app_updates.set_title(if state.pref(|p| p.auto_update_apps) {
             "Notify when app updates are installed"
         } else {

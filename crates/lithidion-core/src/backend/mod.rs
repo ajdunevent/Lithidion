@@ -23,6 +23,7 @@ pub use eds::calendars as list_calendars;
 mod firmware;
 mod gatt_server;
 pub mod health;
+pub mod languages;
 pub use session::time_zone;
 mod link;
 mod music;
@@ -75,9 +76,17 @@ pub enum Command {
     /// Connects the active watch now instead of waiting for the next attempt.
     Reconnect,
     Ping,
+    /// Empties the watch's pins and reminders, then sends the calendar's again.
+    ClearTimeline,
     SyncTime,
     /// Saves the watch's stored log or core dump to a file.
     SaveDiagnostic(Diagnostic, std::path::PathBuf),
+    /// Saves a picture of the watch's screen to `path`; `folder` is where it really is, for the
+    /// next save to start in.
+    SaveScreenshot {
+        path: std::path::PathBuf,
+        folder: Option<std::path::PathBuf>,
+    },
     Reboot,
     RebootIntoRecovery,
     /// Looks for a newer PebbleOS now.
@@ -135,6 +144,16 @@ pub enum Command {
     SetUpdateSetting(settings::UpdateSetting, bool),
     /// Installs every update found for the active watch's apps.
     UpdateAllApps,
+    /// Lists the active watch's language packs again, answered with `Event::Languages`.
+    Languages,
+    /// The official packs for the active watch, answered with `Event::LanguageOffers`.
+    LanguageOffers,
+    AddLanguage(languages::Source),
+    /// Removes the pack in a slot.
+    RemoveLanguage(u8),
+    /// Selects the pack in a slot, or English.
+    SelectLanguage(Option<u8>),
+    UpdateLanguage(u8),
     /// A window opened: its notifications are taken down, and a stale update check is run.
     WindowOpened,
     /// A newer version is installed: `Event::ReadyToRestart` follows once nothing is in progress.
@@ -291,6 +310,13 @@ pub enum Event {
     Show(String),
     /// Nothing is in progress for a restart into the newer version.
     ReadyToRestart,
+    /// The active watch's language packs.
+    Languages(Box<languages::View>),
+    LanguageOffers(Result<Vec<languages::Offer>, String>),
+    /// The watch's timeline was cleared, or why not.
+    TimelineCleared(Option<String>),
+    /// A screenshot was saved, or why not.
+    Screenshot(Option<String>),
     /// From the window's own connection: the service is from a newer version than the window.
     Outdated,
 }
@@ -378,6 +404,12 @@ enum Internal {
         version: String,
     },
     AlertClicked(alerts::Kind),
+    /// Language packs with an update available, or just installed, by name and version.
+    LanguageUpdates {
+        watch: WatchId,
+        found: Vec<(String, u16)>,
+        installed: bool,
+    },
 }
 
 /// What the watch keeps for bug reports.
@@ -391,7 +423,10 @@ enum Control {
     Retry,
     Stop,
     Ping,
+    /// Empties the watch's pins and reminders, then sends the calendar's again.
+    ClearTimeline,
     SaveDiagnostic(Diagnostic, std::path::PathBuf),
+    SaveScreenshot(std::path::PathBuf),
     SyncTime,
     Reset(Reset),
     CheckFirmware,
@@ -417,6 +452,7 @@ enum Control {
     RequestHealth,
     /// Music-control messages to send, in order.
     Music(Vec<Vec<u8>>),
+    Language(languages::Op),
 }
 
 struct Supervisor {
@@ -440,6 +476,7 @@ struct Backend {
     adding: Option<Address>,
     /// The latest PebbleOS release, and when it was looked up.
     releases: Releases,
+    languages: languages::Cache,
     /// The next connection looks up the latest PebbleOS release even if one is cached.
     fresh_firmware: bool,
     scan: Option<tokio::task::AbortHandle>,
@@ -514,6 +551,7 @@ impl Backend {
             supervisor: None,
             adding: None,
             releases: Arc::default(),
+            languages: Arc::default(),
             fresh_firmware: false,
             scan: None,
             found: Vec::new(),
@@ -600,7 +638,8 @@ impl Backend {
 
     /// Keeps the app's icon for the Notifications tab: an icon name as it is, an image cached.
     fn note_icon(&mut self, p: &desktop::Posted) {
-        let Some(source) = p.icon.clone().or_else(|| notify::desktop_icon(&p.app_id)) else { return };
+        // An app ID is also the usual name of a Flatpak app's icon.
+        let Some(source) = p.icon.clone().or_else(|| notify::desktop_icon(&p.app_id)).or_else(|| Some(p.app_id.clone())) else { return };
         if self.icon_sources.get(&p.app_id) == Some(&source) {
             return;
         }
@@ -1224,7 +1263,15 @@ impl Backend {
                 None => self.start_active().await,
             },
             Command::Ping => self.control(Control::Ping),
+            Command::ClearTimeline => self.control(Control::ClearTimeline),
             Command::SaveDiagnostic(kind, path) => self.control(Control::SaveDiagnostic(kind, path)),
+            Command::SaveScreenshot { path, folder } => {
+                if let Some(f) = folder {
+                    let _ = settings::set_screenshot_folder(&self.db(), &f);
+                    self.send_settings();
+                }
+                self.control(Control::SaveScreenshot(path));
+            }
             Command::SyncTime => self.control(Control::SyncTime),
             Command::Reboot => self.control(Control::Reset(Reset::Reboot)),
             Command::RebootIntoRecovery => self.control(Control::Reset(Reset::IntoRecovery)),
@@ -1348,6 +1395,12 @@ impl Backend {
                 }
             }
             Command::UpdateAllApps => self.install_found_updates(false),
+            Command::Languages => self.control(Control::Language(languages::Op::Refresh)),
+            Command::LanguageOffers => self.control(Control::Language(languages::Op::Offers)),
+            Command::AddLanguage(source) => self.control(Control::Language(languages::Op::Add(source))),
+            Command::RemoveLanguage(slot) => self.control(Control::Language(languages::Op::Remove(slot))),
+            Command::SelectLanguage(slot) => self.control(Control::Language(languages::Op::Select(slot))),
+            Command::UpdateLanguage(slot) => self.control(Control::Language(languages::Op::Update(slot))),
             Command::WindowOpened => {
                 self.alert(alerts::Alert::Clear);
                 if let Some((tab, at)) = self.show.take() {
@@ -1498,6 +1551,21 @@ impl Backend {
             Internal::AppUpdated { watch, title, version } => {
                 if settings::notify_app_updates(&self.db()) {
                     self.alert(alerts::Alert::App { watch: self.watch_name(watch), title, version, installed: true });
+                }
+            }
+            Internal::LanguageUpdates { watch, found, installed } => {
+                if !settings::notify_language_updates(&self.db()) {
+                    return;
+                }
+                let name = self.watch_name(watch);
+                for (language, version) in found {
+                    // Each release once.
+                    let key = format!("language_notified:{watch}:{language}");
+                    if !installed && self.db().setting(&key).ok().flatten() == Some(version.to_string()) {
+                        continue;
+                    }
+                    let _ = self.db().set_setting(&key, &version.to_string());
+                    self.alert(alerts::Alert::Language { watch: name.clone(), name: language, installed });
                 }
             }
             Internal::AlertClicked(kind) => {
@@ -1720,6 +1788,8 @@ impl Backend {
                 adding: self.adding == Some(address),
                 server: self.server.clone(),
                 releases: self.releases.clone(),
+                languages: self.languages.clone(),
+                transfer: Arc::default(),
                 fresh_firmware: AtomicBool::new(std::mem::take(&mut self.fresh_firmware) || self.adding == Some(address)),
                 updating: self.updating.clone(),
                 work: self.work.clone(),
@@ -1828,6 +1898,9 @@ struct Ctx {
     server: ServerSlot,
     /// The last release seen, so reconnecting does not ask GitHub every time.
     releases: Releases,
+    languages: languages::Cache,
+    /// Held for each PutBytes transfer, which cannot share the watch.
+    transfer: Arc<tokio::sync::Mutex<()>>,
     /// Taken by the first connection's firmware check.
     fresh_firmware: AtomicBool,
     /// Set while firmware is being downloaded or installed, or while the watch restarts after it.
@@ -2027,6 +2100,10 @@ async fn connect_and_run(
     let watch_js = companion::watch_info(&info.version, info.model, hardware.app_platform.map(|p| p.codename()));
     let serial = info.version.serial.clone();
     let profile = watch_id.and_then(|id| apps::lock(&ctx.store).watch(id).ok().flatten()).map(|w| w.profile).unwrap_or(0);
+    let installed_language = match (&info.version.language, info.version.language_version) {
+        (Some(l), Some(v)) if !l.is_empty() && v > 0 => Some((l.clone(), v)),
+        _ => None,
+    };
     let _ = ctx.internal.send(Internal::Connected { address, info: Box::new(info) });
     ctx.emit(Event::Session(Some(session_info.clone())));
     ctx.emit(Event::Link(LinkState::Connected));
@@ -2092,6 +2169,23 @@ async fn connect_and_run(
         let takeover = unfaithful || !apps::lock(&ctx.store).databases_cleared(id).unwrap_or(false);
         app_sync = Some(start_sync(ctx, &protocol, id, p, takeover));
     }
+    let (language_ops, language_rx) = mpsc::unbounded_channel();
+    let _languages = app_target.map(|(id, _)| {
+        let link = languages::Link {
+            protocol: protocol.clone(),
+            db: ctx.store.clone(),
+            cache: ctx.languages.clone(),
+            transfer: ctx.transfer.clone(),
+            work: ctx.work.clone(),
+            events: ctx.events.clone(),
+            internal: ctx.internal.clone(),
+            watch: id,
+            revision: watch.hardware_revision.clone(),
+            multiple: session_info.capabilities.contains(&Capability::MultipleLanguagePacks),
+            installed: installed_language.clone(),
+        };
+        Task(tokio::spawn(languages::run(link, language_rx)))
+    });
     let mut datalog = health::Receiver::default();
     let mut dictation = dictation::Dictation::default();
     // New health data is summed up once the watch has sent a batch; the watch's history is
@@ -2329,14 +2423,15 @@ async fn connect_and_run(
                 Ok(f) if f.endpoint == endpoint::APP_FETCH => {
                     let Ok(request) = pebble_protocol::apps::FetchRequest::parse(&f.payload) else { continue };
                     tracing::info!(uuid = %request.uuid, app_id = request.app_id, "the watch asks for an app");
+                    let transfer = ctx.transfer.clone().try_lock_owned().ok();
                     let busy = fetch.is_some() || job.as_ref().is_some_and(|j| j.installing);
-                    match app_target {
-                        Some((id, p)) if !busy => {
+                    match (app_target, transfer) {
+                        (Some((id, p)), Some(transfer)) if !busy => {
                             if in_flight.waiting == Some(request.uuid) {
                                 in_flight.waiting = None;
                             }
                             in_flight.sending = Some(request.uuid);
-                            fetch = Some(start_fetch(ctx, &protocol, id, p, request));
+                            fetch = Some(start_fetch(ctx, &protocol, id, p, request, transfer));
                         }
                         _ => {
                             let _ = protocol.send(endpoint::APP_FETCH, &pebble_protocol::apps::fetch_response(pebble_protocol::apps::FetchResult::Busy));
@@ -2381,6 +2476,34 @@ async fn connect_and_run(
                             Err(e) => format!("No answer: {e:#}"),
                         };
                         let _ = events.send(Event::Toast(message)).await;
+                    });
+                }
+                Some(Control::ClearTimeline) => match app_target {
+                    Some((id, _)) => {
+                        let (protocol, db, lock, events, working) =
+                            (protocol.clone(), ctx.store.clone(), ctx.phone_data_lock.clone(), ctx.events.clone(), Working::new(&ctx.work));
+                        tokio::spawn(async move {
+                            let _working = working;
+                            let _guard = lock.lock().await;
+                            let result = phonedata::clear_timeline(&protocol, &db, id).await;
+                            if let Err(e) = &result {
+                                tracing::warn!(error = format!("{e:#}"), "timeline not cleared");
+                            }
+                            let _ = events.send(Event::TimelineCleared(result.err().map(|e| format!("{e:#}")))).await;
+                        });
+                    }
+                    None => {
+                        let _ = ctx.events.send(Event::TimelineCleared(Some("the watch is not ready".into()))).await;
+                    }
+                },
+                Some(Control::SaveScreenshot(path)) => {
+                    let (protocol, events) = (protocol.clone(), ctx.events.clone());
+                    tokio::spawn(async move {
+                        let result = diagnostics::screenshot(&protocol, &path).await;
+                        if let Err(e) = &result {
+                            tracing::warn!(error = format!("{e:#}"), "screenshot not saved");
+                        }
+                        let _ = events.send(Event::Screenshot(result.err().map(|e| format!("{e:#}")))).await;
                     });
                 }
                 Some(Control::SaveDiagnostic(kind, path)) => {
@@ -2524,6 +2647,9 @@ async fn connect_and_run(
                         job = Some(Job::install(ctx, &protocol, &watch, source, false));
                     }
                 }
+                Some(Control::Language(op)) => {
+                    let _ = language_ops.send(op);
+                }
                 Some(Control::Reset(kind)) => {
                     let _ = protocol.send(endpoint::RESET, &system::reset(kind));
                     ctx.emit(Event::Toast(match kind {
@@ -2649,10 +2775,12 @@ fn start_fetch(
     watch: WatchId,
     platform: AppPlatform,
     request: pebble_protocol::apps::FetchRequest,
+    transfer: tokio::sync::OwnedMutexGuard<()>,
 ) -> Task<(uuid::Uuid, Result<()>)> {
     let (protocol, db, events, working) = (protocol.clone(), ctx.store.clone(), ctx.events.clone(), Working::new(&ctx.work));
     Task(tokio::spawn(async move {
         let _working = working;
+        let _transfer = transfer;
         let uuid = request.uuid;
         let mut last = -1.0;
         let progress = |f: f64| {
@@ -2724,8 +2852,8 @@ impl Job {
     }
 
     fn install(ctx: &Ctx, protocol: &session::Protocol, watch: &WatchFirmware, source: FirmwareSource, resumed: bool) -> Job {
-        let (events, updating, releases, watch, protocol) =
-            (ctx.events.clone(), ctx.updating.clone(), ctx.releases.clone(), watch.clone(), protocol.clone());
+        let (events, updating, releases, watch, protocol, transfer) =
+            (ctx.events.clone(), ctx.updating.clone(), ctx.releases.clone(), watch.clone(), protocol.clone(), ctx.transfer.clone());
         let handle = tokio::spawn(async move {
             let emit = move |u| {
                 report(&events, &updating, u);
@@ -2776,6 +2904,7 @@ impl Job {
                 size = build.manifest.total_size(),
                 "installing firmware"
             );
+            let _transfer = transfer.lock_owned().await;
             let mut last = 0.0;
             firmware::install(&protocol, build, |f| {
                 if f - last >= 0.005 || f >= 1.0 {

@@ -25,6 +25,7 @@
     <file preprocess="xml-stripblanks" alias="lithidion-settings-symbolic.svg">icons/lithidion-settings-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="lithidion-go-up-symbolic.svg">icons/lithidion-go-up-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="lithidion-go-down-symbolic.svg">icons/lithidion-go-down-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="lithidion-download-symbolic.svg">icons/lithidion-download-symbolic.svg</file>
   </gresource>
   <!-- The app icon, for running without installing. -->
   <gresource prefix="/net/dunevent/Lithidion/icons/scalable/apps">

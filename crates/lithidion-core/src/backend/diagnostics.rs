@@ -73,6 +73,36 @@ pub async fn logs(protocol: &Protocol, path: &Path, progress: impl Fn(usize)) ->
     Ok(Saved::Done)
 }
 
+/// A picture of the watch's screen, as a PNG.
+pub async fn screenshot(protocol: &Protocol, path: &Path) -> Result<()> {
+    use pebble_protocol::screenshot::{self, Refused};
+    let mut rx = protocol.subscribe();
+    protocol.send(endpoint::SCREENSHOT, &screenshot::REQUEST)?;
+    let Some(first) = next(&mut rx, endpoint::SCREENSHOT).await? else {
+        return Err(anyhow!("the watch did not answer"));
+    };
+    let (h, start) = match screenshot::header(&first) {
+        Some(Ok(found)) => found,
+        Some(Err(Refused::InProgress)) => return Err(anyhow!("the watch is already taking one")),
+        Some(Err(Refused::OutOfMemory)) => return Err(anyhow!("the watch is out of memory")),
+        Some(Err(e)) => return Err(anyhow!("the watch refused: {e:?}")),
+        None => return Err(anyhow!("the watch's answer was cut short")),
+    };
+    let size = h.size().ok_or_else(|| anyhow!("the picture is in a format Lithidion does not know ({})", h.version))?;
+    let mut data = start.to_vec();
+    while data.len() < size {
+        let Some(more) = next(&mut rx, endpoint::SCREENSHOT).await? else {
+            return Err(anyhow!("the watch stopped sending the picture"));
+        };
+        data.extend_from_slice(&more);
+    }
+    let rgb = h.rgb(&data).ok_or_else(|| anyhow!("the picture is incomplete"))?;
+    let (w, ht) = (h.width as i32, h.height as i32);
+    let pixbuf = gdk_pixbuf::Pixbuf::from_bytes(&glib::Bytes::from_owned(rgb), gdk_pixbuf::Colorspace::Rgb, false, 8, w, ht, w * 3);
+    pixbuf.savev(path, "png", &[]).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(())
+}
+
 /// The latest core dump, as the watch stored it.
 pub async fn core_dump(protocol: &Protocol, path: &Path, progress: impl Fn(f64)) -> Result<Saved> {
     let mut rx = protocol.subscribe();

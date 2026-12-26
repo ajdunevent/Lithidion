@@ -14,6 +14,7 @@ const PATH: &str = "/org/freedesktop/Notifications";
 pub enum Kind {
     Firmware,
     Apps,
+    Languages,
 }
 
 impl Kind {
@@ -22,6 +23,7 @@ impl Kind {
         match self {
             Kind::Firmware => "watch",
             Kind::Apps => "apps",
+            Kind::Languages => "watch",
         }
     }
 }
@@ -39,6 +41,12 @@ pub enum Alert {
         version: String,
         installed: bool,
     },
+    /// `installed`: updated already, else available.
+    Language {
+        watch: String,
+        name: String,
+        installed: bool,
+    },
     /// The window opened: every notification is taken down.
     Clear,
 }
@@ -48,6 +56,8 @@ pub enum Alert {
 struct Apps {
     watch: String,
     installed: bool,
+    /// Language packs instead of apps; their versions mean nothing to people.
+    languages: bool,
     /// Title and version, each app once.
     list: Vec<(String, String)>,
 }
@@ -55,7 +65,7 @@ struct Apps {
 impl Apps {
     fn add(&mut self, watch: &str, title: &str, version: &str, installed: bool) {
         if self.watch != watch || self.installed != installed {
-            *self = Apps { watch: watch.to_string(), installed, list: Vec::new() };
+            *self = Apps { watch: watch.to_string(), installed, languages: self.languages, list: Vec::new() };
         }
         self.list.retain(|(t, _)| t != title);
         self.list.push((title.to_string(), version.to_string()));
@@ -63,6 +73,14 @@ impl Apps {
 
     fn message(&self) -> String {
         let w = &self.watch;
+        if self.languages {
+            return match (self.list.as_slice(), self.installed) {
+                ([(name, _)], true) => format!("{w}: {name} has been updated"),
+                ([(name, _)], false) => format!("{w}: {name} has an update available"),
+                (list, true) => format!("{w}: {} languages have been updated", list.len()),
+                (list, false) => format!("{w}: {} languages have updates available", list.len()),
+            };
+        }
         match (self.list.as_slice(), self.installed) {
             ([(title, version)], true) => format!("{w}: {title} has been updated to version {version}"),
             ([(title, version)], false) => format!("{w}: {title} has an update to version {version} available"),
@@ -105,6 +123,8 @@ async fn run(mut alerts: mpsc::UnboundedReceiver<Alert>, mut ids: Ids, reports: 
     let mut actions = proxy.receive_signal("ActionInvoked").await?;
     let mut closed = proxy.receive_signal("NotificationClosed").await?;
     let mut apps = Apps::default();
+    let new_languages = || Apps { languages: true, ..Apps::default() };
+    let mut languages = new_languages();
     loop {
         let before = ids.clone();
         tokio::select! {
@@ -116,12 +136,17 @@ async fn run(mut alerts: mpsc::UnboundedReceiver<Alert>, mut ids: Ids, reports: 
                         apps.add(&watch, &title, &version, installed);
                         (Kind::Apps, apps.message())
                     }
+                    Alert::Language { watch, name, installed } => {
+                        languages.add(&watch, &name, "", installed);
+                        (Kind::Languages, languages.message())
+                    }
                     Alert::Clear => {
                         for (_, id) in ids.shown.drain() {
                             let _: zbus::Result<()> = proxy.call("CloseNotification", &(id,)).await;
                         }
                         ids.posted.clear();
                         apps = Apps::default();
+                        languages = new_languages();
                         let _ = reports.send(Report::Ids(ids.clone()));
                         continue;
                     }
@@ -151,6 +176,9 @@ async fn run(mut alerts: mpsc::UnboundedReceiver<Alert>, mut ids: Ids, reports: 
                     ids.shown.remove(&kind);
                     if kind == Kind::Apps {
                         apps = Apps::default();
+                    }
+                    if kind == Kind::Languages {
+                        languages = new_languages();
                     }
                 }
             }

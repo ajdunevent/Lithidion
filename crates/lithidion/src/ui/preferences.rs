@@ -55,19 +55,18 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, toasts: &adw::
         });
     }
 
-    let updates = adw::PreferencesGroup::builder().title("Updates").build();
-    let auto = adw::SwitchRow::builder()
-        .title("Update apps automatically")
-        .subtitle("Firmware updates always ask first")
-        .active(state.pref(|p| p.auto_update_apps))
-        .build();
+    let updates = adw::PreferencesGroup::builder().title("Updates").description("Firmware updates always ask first").build();
+    let auto = adw::SwitchRow::builder().title("Update apps automatically").active(state.pref(|p| p.auto_update_apps)).build();
+    let auto_languages =
+        adw::SwitchRow::builder().title("Update languages automatically").active(state.pref(|p| p.auto_update_languages)).build();
     updates.add(&auto);
+    updates.add(&auto_languages);
     page.add(&updates);
+    for (row, which) in
+        [(&auto, crate::settings::UpdateSetting::AutoUpdateApps), (&auto_languages, crate::settings::UpdateSetting::AutoUpdateLanguages)]
     {
         let state = state.clone();
-        auto.connect_active_notify(move |r| {
-            state.send(Command::SetUpdateSetting(crate::settings::UpdateSetting::AutoUpdateApps, r.is_active()))
-        });
+        row.connect_active_notify(move |r| state.send(Command::SetUpdateSetting(which, r.is_active())));
     }
 
     let catalog = adw::PreferencesGroup::builder().title("Catalog").build();

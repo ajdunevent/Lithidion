@@ -593,6 +593,7 @@ pub fn group_for(state: &Rc<State>, nav: impl Fn() -> Option<adw::NavigationView
         });
         g.add(&row);
     }
+    g.add(&super::languages::row(state, move || nav()));
     g
 }
 

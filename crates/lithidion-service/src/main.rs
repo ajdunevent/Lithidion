@@ -15,6 +15,7 @@ fn use_host_system_bus() {
 
 fn main() -> std::process::ExitCode {
     use_host_system_bus();
+    lithidion_core::host::see_installed_apps();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lithidion_core=info,lithidion_service=info".into()),

@@ -809,3 +809,64 @@ Lithidion saves either to a file from Advanced: every generation of the log, fro
 text (`level time file:line> message`, times in the local zone), or the latest core dump
 unchanged. It advertises bit 1, waits at most 5 s for each frame, and never fetches a core dump
 on its own.
+
+## 24. Screenshots (libpebble2 `protocol/screenshots.py`, `services/screenshot.py`)
+
+Endpoint 8000. The request is one byte, `00`. The first reply starts with a result code (u8: 0
+OK, 1 malformed, 2 out of memory, 3 already in progress) and then, big-endian, the version (u32),
+width (u32), and height (u32); the rest of it and the replies after it are the pixels, until
+there are as many as the version says. Version 1: a bit a pixel, `width / 8` bytes a row, lowest
+bit first, set for white. Version 2: a byte a pixel, red in bits 5–4, green in 3–2, blue in 1–0,
+each scaled by 85. Not yet confirmed on hardware.
+
+## 25. Language packs (PebbleOS `services/language_pack/language_pack.c`, `protocol.c`, `include/pebble/services/language_pack_protocol.h`, `system_message.h`, `resource/language_pack.h`, `services/put_bytes/put_bytes_storage_file.c`, `subsys/i18n/i18n.c`, `resource/resource_storage_impl.h`; translations from `coredevices/pebbleos-translations` releases)
+
+A pack (`.pbl`) is a resource store: a manifest (`num_resources` u32, then a version: CRC u32,
+timestamp u32), a table of 256 entries (`resource_id`, `offset`, `length`, `crc`, each u32), and
+the data. Its strings resource (ID 1) is a GNU `.mo` catalog (magic `950412de`); the header entry's
+`Language:` (the locale, at most 5 characters), `Name:` (the native name, at most 29), and
+`Project-Id-Version:` (a number) name the pack. A missing or longer locale or version makes the
+watch treat the pack as unreadable; a missing or longer name is replaced by the locale. The
+watch reads only the header's first 399 bytes. A pack without a catalog only adds fonts.
+
+Installing is a PutBytes transfer of object type 6 (file) under a file name the watch prefixes
+with `/`, followed by the PutBytes install message:
+
+- `lang`: slot 0. Every watch takes it; it replaces the pack there and selects it once complete.
+- `lang-add`: the first empty slot of four (`lang`, `lang1`, `lang2`, `lang3`), refused when all
+  are taken, existing packs untouched. Only with capability bit 28 (multiple language packs).
+  The added pack is not selected; Core Devices' app lists the packs afterwards and selects the
+  one in the newly filled slot. A pack with the same locale as an installed one takes another
+  slot, so an update removes the old pack first.
+
+With bit 28 the system message endpoint (18) also lists, removes, and selects packs. Each message
+starts with a zero byte and its type; the rest is packed, little-endian:
+
+- List (`0d`): a token (u8). The reply (`0e`) carries the token, the active slot (u8, `ff` for
+  English), and four records, one a slot: slot (u8), flags (u8: 1 present, 2 readable, 4 has a
+  translation), version (u16), locale (6 bytes, NUL-padded), name (30 bytes). A file whose
+  header is bad is present but not readable; it can be removed, never overwritten.
+- Remove (`0f`) and select (`11`): token, slot (`ff` for English when selecting), and the
+  version and locale the phone expects (zero for English and for packs without a translation),
+  so a stale list cannot act on another pack. The reply (`10`, `13`) is token, slot, and success
+  (u8). Removing the active pack falls back to English; a pack a transfer holds open cannot be
+  removed.
+
+Older firmware takes only `lang`, and its version reply's language and language version name the
+installed pack. Current PebbleOS also lets the phone set the settings BlobDB key `language` (0
+English, 1 the installed pack, 2 to 4 for slots 1 to 3); which older releases accept it is
+unknown, and Core Devices' app does not use it.
+
+The official packs are listed in `manifest.json`, an asset of the latest release
+(`releases/latest/download/manifest.json`, a plain download rather than the rate-limited API).
+Schema 1: `release`; `languages`, each with `locale`, `name`, `nativeName`, `version`,
+`updatedAt`, `url`, `sha256`, `size`, `translatedStrings`, `totalStrings`, and `translationUrl`;
+and `legacyLanguages` (older packs from the Rebble archive), each with `locale`, `name`,
+`nativeName`, `version`, `url`, `sha256`, `size`, and an optional `hardware` revision (such as
+`snowy_dvt` or `silk`) the pack is built for. A manifest locale can differ from the pack's own
+(`zh_Hant` holds `zh_TW`); Core Devices' app matches them through a fixed table (`ca` is
+`ca_ES`, `bg` is `bg_BG`, `zh_TW` is `zh_Hant`, `ar_SA` is `ar_AA`). English locales other than
+`en_US` are English with added fonts.
+
+Read from the PebbleOS source and Core Devices' app (`libpebble3`); not yet confirmed on
+hardware.

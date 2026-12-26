@@ -674,6 +674,11 @@ impl Store {
     }
 
     /// After the watch's databases were cleared: nothing is on it any more.
+    pub fn forget_sent_items_in(&self, watch: WatchId, db: u8) -> Result<()> {
+        self.conn.execute("DELETE FROM watch_timeline WHERE watch_id = ?1 AND db = ?2", params![watch, db])?;
+        Ok(())
+    }
+
     pub fn forget_sent_items(&self, watch: WatchId) -> Result<()> {
         self.conn.execute("DELETE FROM watch_timeline WHERE watch_id = ?1", [watch])?;
         Ok(())

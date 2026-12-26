@@ -310,9 +310,9 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
     let shots = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     let title = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).css_classes(["title-1"]).build();
     let author = gtk::Label::builder().wrap(true).css_classes(["dim-label"]).build();
-    let main = gtk::Button::builder().halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
-    let second = gtk::Button::builder().halign(gtk::Align::Center).css_classes(["pill"]).build();
-    let remove = gtk::Button::builder().label("Uninstall").halign(gtk::Align::Center).css_classes(["pill", "destructive-action"]).build();
+    let main = gtk::Button::builder().halign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+    let second = gtk::Button::builder().label("Launch").halign(gtk::Align::Center).css_classes(["pill"]).build();
+    let remove = icon_button("lithidion-trash-symbolic", "Uninstall", "destructive-action");
     let buttons = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
     buttons.append(&main);
     buttons.append(&second);
@@ -474,18 +474,17 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
             }
             match installed {
                 None => {
-                    main.set_label("Install");
+                    set_action(&main, Some(("lithidion-download-symbolic", "Install")));
                     main.set_visible(true);
                     second.set_visible(false);
                     remove.set_visible(false);
                 }
                 Some(i) => {
                     let update = appstore::newer(&a.version, &i.app.version);
-                    main.set_label(if update { "Update" } else { "Open on watch" });
+                    set_action(&main, update.then_some(("software-update-available-symbolic", "Update")));
                     main.set_visible(update || state.is_connected());
                     main.set_sensitive(update || state.is_connected());
                     second.set_visible(update && state.is_connected());
-                    second.set_label("Open on watch");
                     remove.set_visible(true);
                 }
             }
@@ -551,6 +550,40 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
         true
     });
     page
+}
+
+/// A round button with only an icon, named for screen readers and in its tooltip.
+fn icon_button(icon: &str, name: &str, class: &str) -> gtk::Button {
+    let b =
+        gtk::Button::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).css_classes(["circular", "app-action", class]).build();
+    set_icon(&b, icon, name);
+    b
+}
+
+fn set_icon(b: &gtk::Button, icon: &str, name: &str) {
+    b.set_icon_name(icon);
+    b.set_tooltip_text(Some(name));
+    b.update_property(&[gtk::accessible::Property::Label(name)]);
+}
+
+/// The main button: an icon for installing or updating, else Launch.
+fn set_action(b: &gtk::Button, icon: Option<(&str, &str)>) {
+    match icon {
+        Some((icon, name)) => {
+            set_icon(b, icon, name);
+            b.remove_css_class("pill");
+            b.add_css_class("circular");
+            b.add_css_class("app-action");
+        }
+        None => {
+            b.set_label("Launch");
+            b.set_tooltip_text(None);
+            b.update_property(&[gtk::accessible::Property::Label("Launch")]);
+            b.remove_css_class("circular");
+            b.remove_css_class("app-action");
+            b.add_css_class("pill");
+        }
+    }
 }
 
 /// Asks before removing an app from the active watch.

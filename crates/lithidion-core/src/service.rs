@@ -54,7 +54,8 @@ impl Snapshot {
             | Event::Profiles { .. }
             | Event::Dictation(_)
             | Event::Settings(_)
-            | Event::AppUpdates(_) => Some((kind, None)),
+            | Event::AppUpdates(_)
+            | Event::Languages(_) => Some((kind, None)),
             Event::App(uuid, _) => Some((kind, Some(*uuid))),
             _ => None,
         }

@@ -51,11 +51,15 @@ pub struct View {
     pub auto_update_apps: bool,
     pub notify_firmware: bool,
     pub notify_app_updates: bool,
+    pub auto_update_languages: bool,
+    pub notify_language_updates: bool,
     pub catalog_sources: Vec<Source>,
     pub calendars: Vec<String>,
     pub weather: WeatherSettings,
     /// Apps allowed the network.
     pub network: Vec<uuid::Uuid>,
+    /// Where the last screenshot was saved, to start the next save there.
+    pub screenshot_folder: Option<std::path::PathBuf>,
 }
 
 pub fn view(store: &Store) -> View {
@@ -76,9 +80,12 @@ pub fn view(store: &Store) -> View {
         units: crate::units::stored(store),
         launch_with_chooser: launch_with_chooser(store),
         pictures: pictures(store),
+        screenshot_folder: store.setting(SCREENSHOT_FOLDER).ok().flatten().map(Into::into),
         auto_update_apps: auto_update_apps(store),
         notify_firmware: notify_firmware(store),
         notify_app_updates: notify_app_updates(store),
+        auto_update_languages: auto_update_languages(store),
+        notify_language_updates: notify_language_updates(store),
         catalog_sources: catalog_sources(store),
         calendars: calendars(store),
         weather: weather(store),
@@ -171,6 +178,10 @@ pub struct HealthSettings {
     pub heart_rate: bool,
     pub heart_rate_interval: Interval,
     pub heart_rate_during_activities: bool,
+    /// Steps a day; unset: no goal.
+    pub step_goal: Option<u32>,
+    /// Seconds of sleep a night; unset: no goal.
+    pub sleep_goal: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -206,13 +217,17 @@ impl Default for HealthSettings {
             heart_rate: true,
             heart_rate_interval: Interval::Ten,
             heart_rate_during_activities: false,
+            step_goal: None,
+            sleep_goal: None,
         }
     }
 }
 
 impl HealthSettings {
-    /// Takes the wearer's details from `other`: height, weight, birth year, and sex.
+    /// Takes the wearer's details from `other`: height, weight, birth year, sex, and goals.
     pub fn set_details(&mut self, other: &HealthSettings) {
+        self.step_goal = other.step_goal;
+        self.sleep_goal = other.sleep_goal;
         self.height_mm = other.height_mm;
         self.weight_dag = other.weight_dag;
         self.birth_year = other.birth_year;
@@ -252,6 +267,12 @@ pub fn catalog_sources(store: &Store) -> Vec<Source> {
 pub fn set_catalog_sources(store: &Store, sources: &[Source]) -> Result<()> {
     let keys: Vec<&str> = sources.iter().map(|s| s.key()).collect();
     store.set_setting(CATALOG_SOURCES, &keys.join(","))
+}
+
+const SCREENSHOT_FOLDER: &str = "screenshot_folder";
+
+pub fn set_screenshot_folder(store: &Store, folder: &std::path::Path) -> Result<()> {
+    store.set_setting(SCREENSHOT_FOLDER, &folder.to_string_lossy())
 }
 
 const LAUNCH_PROFILE: &str = "launch_profile";
@@ -297,12 +318,14 @@ pub fn notify_app_updates(store: &Store) -> bool {
     flag(store, NOTIFY_APP_UPDATES, true).unwrap_or(true)
 }
 
-/// One of the three update settings, by name.
+/// One of the update settings, by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UpdateSetting {
     AutoUpdateApps,
     NotifyFirmware,
     NotifyAppUpdates,
+    AutoUpdateLanguages,
+    NotifyLanguageUpdates,
 }
 
 pub fn set_update_setting(store: &Store, which: UpdateSetting, on: bool) -> Result<()> {
@@ -310,8 +333,46 @@ pub fn set_update_setting(store: &Store, which: UpdateSetting, on: bool) -> Resu
         UpdateSetting::AutoUpdateApps => AUTO_UPDATE_APPS,
         UpdateSetting::NotifyFirmware => NOTIFY_FIRMWARE,
         UpdateSetting::NotifyAppUpdates => NOTIFY_APP_UPDATES,
+        UpdateSetting::AutoUpdateLanguages => AUTO_UPDATE_LANGUAGES,
+        UpdateSetting::NotifyLanguageUpdates => NOTIFY_LANGUAGE_UPDATES,
     };
     store.set_setting(key, if on { "1" } else { "0" })
+}
+
+const AUTO_UPDATE_LANGUAGES: &str = "auto_update_languages";
+const NOTIFY_LANGUAGE_UPDATES: &str = "notify_language_updates";
+const LANGUAGE_CHECK_FAILING_SINCE: &str = "language_check_failing_since";
+
+/// Off until turned on.
+pub fn auto_update_languages(store: &Store) -> bool {
+    flag(store, AUTO_UPDATE_LANGUAGES, false).unwrap_or(false)
+}
+
+/// On until turned off.
+pub fn notify_language_updates(store: &Store) -> bool {
+    flag(store, NOTIFY_LANGUAGE_UPDATES, true).unwrap_or(true)
+}
+
+/// When a watch's language packs were last compared with the official list.
+pub fn languages_checked(store: &Store, watch: crate::store::WatchId) -> Option<i64> {
+    store.setting(&format!("languages_checked:{watch}")).ok().flatten().and_then(|v| v.parse().ok())
+}
+
+pub fn set_languages_checked(store: &Store, watch: crate::store::WatchId, at: i64) -> Result<()> {
+    store.set_setting(&format!("languages_checked:{watch}"), &at.to_string())
+}
+
+/// The first of the failed checks for language updates since the last that worked.
+pub fn language_check_failing_since(store: &Store) -> Option<i64> {
+    store.setting(LANGUAGE_CHECK_FAILING_SINCE).ok().flatten().and_then(|v| v.parse().ok())
+}
+
+pub fn set_language_check_failing_since(store: &Store, failed_at: Option<i64>) -> Result<()> {
+    match failed_at {
+        None => store.clear_setting(LANGUAGE_CHECK_FAILING_SINCE),
+        Some(_) if language_check_failing_since(store).is_some() => Ok(()),
+        Some(at) => store.set_setting(LANGUAGE_CHECK_FAILING_SINCE, &at.to_string()),
+    }
 }
 
 /// When a watch's apps were last looked up in the stores.
