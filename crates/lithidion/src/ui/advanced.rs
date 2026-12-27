@@ -90,6 +90,19 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let saving: Rc<RefCell<Vec<Diagnostic>>> = Rc::default();
 
     let fw_group = adw::PreferencesGroup::builder().title("Firmware").build();
+    let (update_row, update) = action_row("No updates", "", "Check now", false);
+    // Set when the button installs the release found, else it checks.
+    let installs = Rc::new(std::cell::Cell::new(false));
+    {
+        let (state, installs) = (state.clone(), installs.clone());
+        update.connect_clicked(move |b| {
+            if installs.get() {
+                firmware::confirm_latest(&state, b);
+            } else {
+                state.send(Command::CheckFirmware);
+            }
+        });
+    }
     let (file_row, file) = action_row("Install firmware from file", "", "Choose…", false);
     let (latest_prf_row, latest_prf) = action_row("Install latest recovery firmware", "", "Install", true);
     let (prf_row, prf) = action_row("Restart into recovery firmware", "For reinstalling PebbleOS", "Restart", true);
@@ -99,7 +112,7 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
     let progress_spinner = gtk::Spinner::builder().valign(gtk::Align::Center).build();
     progress_row.add_suffix(&progress_bar);
     progress_row.add_suffix(&progress_spinner);
-    for r in [&progress_row, &file_row, &latest_prf_row, &prf_row] {
+    for r in [&update_row, &progress_row, &file_row, &latest_prf_row, &prf_row] {
         fw_group.add(r);
     }
     page.add(&fw_group);
@@ -247,7 +260,38 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
                     app_row.set_subtitle("");
                 }
             }
-            let update = state.firmware.borrow().clone();
+            let found = state.firmware.borrow().clone();
+            let running =
+                state.active_watch().and_then(|w| w.firmware).filter(|_| !recovery).map(|t| format!("PebbleOS {}", firmware::version(&t)));
+            let check = state.firmware_check.borrow().clone();
+            let when = match check.as_ref().and_then(|c| c.checked) {
+                Some(at) => format!("Checked {}", super::state::ago(at)),
+                None => "Not checked yet".to_string(),
+            };
+            let with_running = running.map(|r| format!("{r} · {when}")).unwrap_or(when);
+            let failed = check.as_ref().is_some_and(|c| c.failed);
+            // title, subtitle, button label, sensitive, installs
+            let (title, subtitle, label, sensitive, install) = match &found {
+                _ if !connected => ("No updates".to_string(), "The watch is not connected".to_string(), "Check now", false, false),
+                Update::Available { tag, size, missing } => (
+                    format!("PebbleOS {} is available", firmware::version(tag)),
+                    firmware::size(*size),
+                    if *missing { "Install" } else { "Update" },
+                    true,
+                    true,
+                ),
+                Update::Checking => ("Checking for updates…".to_string(), with_running, "Check now", false, false),
+                Update::CheckFailed(e) if failed => ("No updates found".to_string(), super::state::sentence(e), "Check now", true, false),
+                _ => ("No updates".to_string(), with_running, "Check now", true, false),
+            };
+            update_row.set_visible(!busy);
+            update_row.set_title(&title);
+            update_row.set_subtitle(&subtitle);
+            update.set_label(label);
+            update.set_sensitive(sensitive);
+            installs.set(install);
+            update.set_css_classes(if install { &["suggested-action"] } else { &[] });
+            let update = found;
             let what = firmware::what(&state);
             if matches!(update, Update::Restarting { .. }) {
                 restarted.set(true);
@@ -344,7 +388,10 @@ pub fn present(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
                 });
                 refresh();
             }
-            if matches!(e, Event::Watches { .. } | Event::Link(_) | Event::Session(_) | Event::Firmware(_) | Event::Apps(_)) {
+            if matches!(
+                e,
+                Event::Watches { .. } | Event::Link(_) | Event::Session(_) | Event::Firmware(_) | Event::FirmwareCheck(_) | Event::Apps(_)
+            ) {
                 refresh();
             }
             true

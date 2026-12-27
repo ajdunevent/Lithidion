@@ -4,7 +4,7 @@ use super::firmware;
 use super::phone_data;
 use super::state::{ago, sentence, stage_text, State};
 use super::watch_art::WatchArt;
-use crate::backend::{Command, Event, FirmwareSource, LinkState, Update};
+use crate::backend::{Command, Event, LinkState, Update};
 use adw::prelude::*;
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
@@ -417,17 +417,7 @@ impl WatchPage {
 
 fn on_update_clicked(state: &Rc<State>, button: &gtk::Button, action: UpdateAction) {
     match action {
-        UpdateAction::Install => {
-            let Update::Available { tag, size, missing } = state.firmware.borrow().clone() else { return };
-            let heading = if missing { "Install PebbleOS?" } else { "Update PebbleOS?" };
-            let body = format!(
-                "Lithidion downloads PebbleOS {} ({}) from its releases on GitHub and sends it to the watch. {}",
-                firmware::version(&tag),
-                firmware::size(size),
-                firmware::WHAT_HAPPENS
-            );
-            firmware::confirm(state, button, heading, &body, if missing { "Install" } else { "Update" }, FirmwareSource::Latest);
-        }
+        UpdateAction::Install => firmware::confirm_latest(state, button),
         UpdateAction::Retry => {
             // Bound first: install() borrows `last_install` mutably.
             let last = state.last_install.borrow().clone();

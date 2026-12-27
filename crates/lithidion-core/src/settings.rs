@@ -375,6 +375,47 @@ pub fn set_language_check_failing_since(store: &Store, failed_at: Option<i64>) -
     }
 }
 
+/// The last app check that could not look up every app: when such checks began, how many apps
+/// the last one missed, and whether it was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CheckFailure {
+    pub since: i64,
+    pub failed: usize,
+    pub manual: bool,
+}
+
+pub fn apps_check_failure(store: &Store, watch: crate::store::WatchId) -> Option<CheckFailure> {
+    store.setting(&format!("apps_check_failure:{watch}")).ok().flatten().and_then(|v| serde_json::from_str(&v).ok())
+}
+
+/// Keeps the first failure's time across failed checks.
+pub fn set_apps_check_failure(store: &Store, watch: crate::store::WatchId, failed: usize, manual: bool, at: i64) -> Result<()> {
+    let key = format!("apps_check_failure:{watch}");
+    if failed == 0 {
+        return store.clear_setting(&key);
+    }
+    let since = apps_check_failure(store, watch).map(|f| f.since).unwrap_or(at);
+    store.set_setting(&key, &serde_json::to_string(&CheckFailure { since, failed, manual })?)
+}
+
+const FIRMWARE_CHECKED: &str = "firmware_checked";
+const FIRMWARE_CHECK_FAILING_SINCE: &str = "firmware_check_failing_since";
+
+/// When the latest PebbleOS release was last looked up, and since when lookups have failed.
+pub fn firmware_checked(store: &Store) -> (Option<i64>, Option<i64>) {
+    let get = |k| store.setting(k).ok().flatten().and_then(|v: String| v.parse().ok());
+    (get(FIRMWARE_CHECKED), get(FIRMWARE_CHECK_FAILING_SINCE))
+}
+
+pub fn set_firmware_checked(store: &Store, at: i64, ok: bool) -> Result<()> {
+    store.set_setting(FIRMWARE_CHECKED, &at.to_string())?;
+    match (ok, firmware_checked(store).1) {
+        (true, _) => store.clear_setting(FIRMWARE_CHECK_FAILING_SINCE),
+        (false, Some(_)) => Ok(()),
+        (false, None) => store.set_setting(FIRMWARE_CHECK_FAILING_SINCE, &at.to_string()),
+    }
+}
+
 /// When a watch's apps were last looked up in the stores.
 pub fn apps_checked(store: &Store, watch: crate::store::WatchId) -> Option<i64> {
     store.setting(&format!("apps_checked:{watch}")).ok().flatten().and_then(|v| v.parse().ok())
@@ -515,5 +556,15 @@ mod tests {
         set_network_allowed(&store, 2, b, false).unwrap();
         assert!(view(&store).network.is_empty());
         assert_eq!(view(&store).general, Settings::default());
+    }
+
+    #[test]
+    fn app_check_failures_keep_their_start() {
+        let store = Store::in_memory();
+        set_apps_check_failure(&store, 1, 2, false, 100).unwrap();
+        set_apps_check_failure(&store, 1, 1, true, 200).unwrap();
+        assert_eq!(apps_check_failure(&store, 1), Some(CheckFailure { since: 100, failed: 1, manual: true }));
+        set_apps_check_failure(&store, 1, 0, false, 300).unwrap();
+        assert_eq!(apps_check_failure(&store, 1), None);
     }
 }

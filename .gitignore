@@ -1,3 +1,5 @@
+.no-sync
+
 # Build output
 /target/
 /.flatpak/

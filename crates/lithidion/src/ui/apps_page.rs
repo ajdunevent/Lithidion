@@ -21,6 +21,7 @@ pub struct AppsPage {
     apps: adw::PreferencesGroup,
     rows: RefCell<Vec<(adw::PreferencesGroup, adw::ActionRow)>>,
     updates: adw::ExpanderRow,
+    no_updates: super::check_row::CheckRow,
     update_rows: RefCell<Vec<adw::ActionRow>>,
     /// The store's copy of each installed store app, looked up once per run.
     latest: RefCell<HashMap<Uuid, StoreApp>>,
@@ -44,6 +45,11 @@ impl AppsPage {
         let update_all = gtk::Button::builder().label("Update all").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
         updates.add_suffix(&update_all);
         store_group.add(&updates);
+        let no_updates = {
+            let state = state.clone();
+            super::check_row::CheckRow::new(move || state.send(Command::CheckAppUpdates))
+        };
+        store_group.add(&no_updates.row);
         let faces = adw::PreferencesGroup::builder().title("Watchfaces").build();
         let apps = adw::PreferencesGroup::builder().title("Apps").build();
         let column = gtk::Box::builder()
@@ -70,6 +76,7 @@ impl AppsPage {
             apps,
             rows: RefCell::default(),
             updates,
+            no_updates,
             update_rows: RefCell::default(),
             latest: RefCell::default(),
             asked: RefCell::default(),
@@ -91,7 +98,10 @@ impl AppsPage {
             let (page2, state2) = (page.clone(), Rc::downgrade(state));
             state.listen(move |e| {
                 let Some(state) = state2.upgrade() else { return false };
-                if matches!(e, Event::Watches { .. } | Event::Apps(_) | Event::AppUpdates(_) | Event::App(..) | Event::Link(_)) {
+                if matches!(
+                    e,
+                    Event::Watches { .. } | Event::Apps(_) | Event::AppUpdates(_) | Event::AppCheck(_) | Event::App(..) | Event::Link(_)
+                ) {
                     page2.refresh(&state);
                 }
                 true
@@ -146,6 +156,23 @@ impl AppsPage {
         }
         let updates = state.app_updates.borrow().clone();
         self.updates.set_visible(!updates.is_empty());
+        self.no_updates.row.set_visible(updates.is_empty());
+        let check = state.app_check.borrow().clone().filter(|c| Some(c.watch) == state.active.get());
+        let checked = check.as_ref().and_then(|c| c.checked);
+        self.updates.set_subtitle(&checked.map(|at| format!("Checked {}", super::state::ago(at))).unwrap_or_default());
+        let updateable = state.apps.borrow().iter().any(|a| a.app.store.is_some());
+        let failed = check.as_ref().map(|c| c.failed).unwrap_or(0);
+        self.no_updates.set(super::check_row::Checked {
+            checking: check.as_ref().is_some_and(|c| c.checking),
+            at: checked,
+            failure: match failed {
+                0 => None,
+                1 => Some("1 app could not be checked".into()),
+                n => Some(format!("{n} apps could not be checked")),
+            },
+            nothing: (!updateable).then_some("No updateable apps are installed"),
+            can_check: true,
+        });
         self.updates.set_title(&if updates.len() == 1 {
             "1 update available".to_string()
         } else {

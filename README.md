@@ -35,12 +35,12 @@ release is out, with a notification on your device and the watch.
 
 **Languages**: the watch's language, from Core Devices' translations, packs that add characters
 to English, the Rebble archive, or a file. Watches with recent PebbleOS keep up to four and
-switch between them. Translations are checked for updates daily, offered like app updates, or
+switch between them. Translations are checked for updates daily or when you ask, offered like app updates, or
 installed automatically if you prefer.
 
 **Apps**: watchfaces and apps from the Pebble and Rebble app stores, in one catalog, per watch. Apps
 with a phone side (PebbleKit JS) run it here, settings pages included; network access is off
-for each until you allow it. Installed apps are checked for updates daily in the background. The
+for each until you allow it. Installed apps are checked for updates daily in the background, or when you ask. The
 Apps tab shows how many, marks each one, and lets you update them one by one or all at once, or
 they update automatically if you prefer; a notification says what is new or what was updated.
 
@@ -85,8 +85,9 @@ dictation, pictures in notifications, and which stores the Catalog shows.
 - Sets the watch's clock and time zone, and keeps them in step
 
 **Advanced** (main menu): the connection's details and the running app, the watch's
-capabilities, ping, restart, saving the watch's log and core dump for bug reports, firmware and
-app installs from files, the latest recovery firmware, and restart into recovery firmware.
+capabilities, ping, restart, saving the watch's log and core dump for bug reports, checking for
+PebbleOS updates, firmware and app installs from files, the latest recovery firmware, and restart
+into recovery firmware.
 
 ## Getting started
 

@@ -19,8 +19,6 @@ use tokio::sync::mpsc;
 
 const MANIFEST_URL: &str = "https://github.com/coredevices/pebbleos-translations/releases/latest/download/manifest.json";
 const MANIFEST_MAX: usize = 1024 * 1024;
-/// A failing check is reported once it has failed on three days.
-const QUIET_FAILURES: i64 = 2 * 24 * 3600;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,8 +253,11 @@ pub struct View {
     pub busy: Option<Busy>,
     /// The last action's result, until the next one.
     pub status: Option<String>,
-    /// Looking for updates has failed on three days.
-    pub check_failing: bool,
+    pub checking: bool,
+    /// When the packs were last compared with the official list.
+    pub checked: Option<i64>,
+    /// The check that was asked for failed, or the automatic one has on three days.
+    pub check_failed: bool,
 }
 
 impl View {
@@ -283,6 +284,8 @@ pub(super) enum Op {
     Remove(u8),
     Select(Option<u8>),
     Update(u8),
+    /// Looks for updates now.
+    Check,
 }
 
 /// The official list, shared by every watch.
@@ -349,11 +352,15 @@ struct Actor {
     view: View,
     token: u8,
     offers: Option<Vec<Offer>>,
+    /// The last check was asked for and failed.
+    manual_failure: bool,
 }
 
 /// Runs until the connection drops `ops`.
 pub(super) async fn run(link: Link, mut ops: mpsc::UnboundedReceiver<Op>) {
-    let failing = check_failing(&link.db);
+    // Each takes the store's lock, so not within one expression.
+    let checked = settings::languages_checked(&apps::lock(&link.db), link.watch);
+    let check_failed = check_failing(&link.db);
     let view = View {
         watch: link.watch,
         multiple: link.multiple,
@@ -361,9 +368,11 @@ pub(super) async fn run(link: Link, mut ops: mpsc::UnboundedReceiver<Op>) {
         packs: Vec::new(),
         busy: None,
         status: None,
-        check_failing: failing,
+        checking: false,
+        checked,
+        check_failed,
     };
-    let mut a = Actor { link, view, token: 0, offers: None };
+    let mut a = Actor { link, view, token: 0, offers: None, manual_failure: false };
     a.offers = a.link.cache.lock().expect("not poisoned").clone().map(|(_, m)| offers(&m, &a.link.revision));
     if let Err(e) = a.refresh().await {
         tracing::info!(error = format!("{e:#}"), "language packs not listed");
@@ -374,13 +383,16 @@ pub(super) async fn run(link: Link, mut ops: mpsc::UnboundedReceiver<Op>) {
     loop {
         tokio::select! {
             op = ops.recv() => {
-                let Some(op) = op else { return };
-                a.handle(op).await;
+                match op {
+                    None => return,
+                    Some(Op::Check) if a.view.busy.is_none() => a.check(true).await,
+                    Some(op) => a.handle(op).await,
+                }
             }
             _ = tick.tick() => {
                 let checked = settings::languages_checked(&apps::lock(&a.link.db), a.link.watch);
                 if checked.is_none_or(|at| super::now() - at >= super::updates::EVERY) {
-                    a.check().await;
+                    a.check(false).await;
                 }
             }
         }
@@ -388,7 +400,7 @@ pub(super) async fn run(link: Link, mut ops: mpsc::UnboundedReceiver<Op>) {
 }
 
 fn check_failing(db: &apps::Db) -> bool {
-    settings::language_check_failing_since(&apps::lock(db)).is_some_and(|since| super::now() - since >= QUIET_FAILURES)
+    settings::language_check_failing_since(&apps::lock(db)).is_some_and(|since| super::now() - since >= super::QUIET_FAILURES)
 }
 
 impl Actor {
@@ -443,6 +455,7 @@ impl Actor {
                 let result = self.select(slot).await.map(|_| String::new());
                 self.finish(result).await;
             }
+            Op::Check => {}
             Op::Update(slot) => {
                 self.view.status = None;
                 let result = self.update(slot).await;
@@ -547,15 +560,22 @@ impl Actor {
         }
     }
 
-    async fn check(&mut self) {
+    /// `manual`: asked for, so the list is fetched again and a failure shows at once.
+    async fn check(&mut self, manual: bool) {
         let _working = Working::new(&self.link.work);
-        let result = fetch_manifest(&self.link.cache, Duration::from_secs(super::updates::EVERY as u64 / 2)).await;
+        self.view.checking = true;
+        self.emit();
+        let max_age = if manual { Duration::ZERO } else { Duration::from_secs(super::updates::EVERY as u64 / 2) };
+        let result = fetch_manifest(&self.link.cache, max_age).await;
         {
             let db = apps::lock(&self.link.db);
             let _ = settings::set_languages_checked(&db, self.link.watch, super::now());
             let _ = settings::set_language_check_failing_since(&db, if result.is_ok() { None } else { Some(super::now()) });
         }
-        self.view.check_failing = check_failing(&self.link.db);
+        self.manual_failure = manual && result.is_err();
+        self.view.checking = false;
+        self.view.checked = Some(super::now());
+        self.view.check_failed = self.manual_failure || check_failing(&self.link.db);
         let m = match result {
             Ok(m) => m,
             Err(e) => {

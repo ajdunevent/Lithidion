@@ -7,6 +7,7 @@ mod app_settings;
 mod apps_page;
 mod firmware;
 mod health_page;
+mod check_row;
 mod images;
 mod languages;
 mod locale;

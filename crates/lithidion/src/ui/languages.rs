@@ -74,11 +74,7 @@ fn status(state: &State, v: &View) -> String {
         Some(Busy::Removing(name)) => format!("Removing {name}…"),
         Some(Busy::Selecting) => "Switching languages…".into(),
         None if !matches!(*state.link.borrow(), LinkState::Connected) => "The watch is not connected.".into(),
-        None => match (&v.status, v.check_failing) {
-            (Some(s), _) => s.clone(),
-            (None, true) => "Lithidion has not been able to look for language updates for three days.".into(),
-            (None, false) => String::new(),
-        },
+        None => v.status.clone().unwrap_or_default(),
     }
 }
 
@@ -100,6 +96,11 @@ fn pack_subtitle(p: &Installed) -> String {
 fn page(state: &Rc<State>, nav: &adw::NavigationView) -> adw::NavigationPage {
     let list = adw::PreferencesGroup::new();
     let more = adw::PreferencesGroup::new();
+    let check = {
+        let state = state.clone();
+        super::check_row::CheckRow::new(move || state.send(Command::CheckLanguageUpdates))
+    };
+    more.add(&check.row);
     let add = adw::ActionRow::builder().activatable(true).build();
     add.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
     more.add(&add);
@@ -109,6 +110,7 @@ fn page(state: &Rc<State>, nav: &adw::NavigationView) -> adw::NavigationPage {
     let updating = Rc::new(Cell::new(false));
     let refresh = {
         let (state, list, add, rows, updating) = (Rc::downgrade(state), list.clone(), add.clone(), rows.clone(), updating.clone());
+        let check = Rc::new(check);
         let page = page.downgrade();
         move || -> bool {
             let (Some(state), Some(_)) = (state.upgrade(), page.upgrade()) else { return false };
@@ -175,6 +177,14 @@ fn page(state: &Rc<State>, nav: &adw::NavigationView) -> adw::NavigationPage {
                 String::new()
             });
             add.set_sensitive(ready && !v.full());
+            check.row.set_visible(v.packs.iter().all(|p| p.update.is_none()));
+            check.set(super::check_row::Checked {
+                checking: v.checking,
+                at: v.checked,
+                failure: v.check_failed.then(|| "The list of languages could not be reached".to_string()),
+                nothing: (!v.packs.iter().any(|p| p.translation)).then_some("No updateable languages are installed"),
+                can_check: ready,
+            });
             true
         }
     };
@@ -375,7 +385,9 @@ mod tests {
             ],
             busy: Some(Busy::Downloading { name: "Deutsch".into(), fraction: 0.4 }),
             status: None,
-            check_failing: false,
+            checking: false,
+            checked: Some(chrono::Utc::now().timestamp() - 3 * 3600),
+            check_failed: false,
         }));
         *state.language_offers.borrow_mut() = Some(Ok(vec![
             de,
@@ -384,7 +396,14 @@ mod tests {
             offer("ja_JP", "Japanese", "日本語", OfferKind::Archived),
         ]));
         let nav = adw::NavigationView::new();
-        let pages = [page(&state, &nav), offers_page(&state, &nav)];
+        let mut pages = vec![page(&state, &nav), offers_page(&state, &nav)];
+        if let Some(v) = state.languages.borrow_mut().as_mut() {
+            v.busy = None;
+            for p in &mut v.packs {
+                p.update = None;
+            }
+        }
+        pages.push(page(&state, &nav));
         for (n, p) in pages.iter().enumerate() {
             let nav = adw::NavigationView::new();
             nav.push(p);

@@ -144,6 +144,10 @@ pub enum Command {
     SetUpdateSetting(settings::UpdateSetting, bool),
     /// Installs every update found for the active watch's apps.
     UpdateAllApps,
+    /// Looks for updates to the active watch's apps now.
+    CheckAppUpdates,
+    /// Looks for updates to the active watch's language packs now.
+    CheckLanguageUpdates,
     /// Lists the active watch's language packs again, answered with `Event::Languages`.
     Languages,
     /// The official packs for the active watch, answered with `Event::LanguageOffers`.
@@ -253,6 +257,25 @@ pub struct Paired {
     pub recovery: bool,
 }
 
+/// Automatic checks that fail are reported once they have failed on three days.
+const QUIET_FAILURES: i64 = 2 * 24 * 3600;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FirmwareCheck {
+    pub checked: Option<i64>,
+    /// The check that was asked for failed, or automatic ones have on three days.
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AppCheck {
+    pub watch: WatchId,
+    pub checking: bool,
+    pub checked: Option<i64>,
+    /// Apps the last check could not look up, when that is worth showing.
+    pub failed: usize,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub enum Event {
     Watches {
@@ -312,6 +335,10 @@ pub enum Event {
     ReadyToRestart,
     /// The active watch's language packs.
     Languages(Box<languages::View>),
+    /// The last look for updates to the active watch's apps.
+    AppCheck(AppCheck),
+    /// The last look for a PebbleOS release.
+    FirmwareCheck(FirmwareCheck),
     LanguageOffers(Result<Vec<languages::Offer>, String>),
     /// The watch's timeline was cleared, or why not.
     TimelineCleared(Option<String>),
@@ -396,6 +423,9 @@ enum Internal {
     AppUpdates {
         watch: WatchId,
         found: Vec<crate::appstore::StoreApp>,
+        /// Apps that could not be looked up.
+        failed: usize,
+        manual: bool,
     },
     /// An update found in the background was installed.
     AppUpdated {
@@ -733,6 +763,8 @@ impl Backend {
         self.emit(Event::Apps(list));
         if updates != self.app_updates.1 || self.app_updates.0 != active {
             self.set_app_updates(active, updates);
+        } else {
+            self.emit_app_check();
         }
     }
 
@@ -742,6 +774,21 @@ impl Backend {
         }
         self.app_updates = (watch, updates.clone());
         self.emit(Event::AppUpdates(updates));
+        self.emit_app_check();
+    }
+
+    fn emit_app_check(&self) {
+        let Some(watch) = self.active_id() else { return };
+        let db = self.db();
+        let failure = settings::apps_check_failure(&db, watch).filter(|f| f.manual || now() - f.since >= QUIET_FAILURES);
+        let check = AppCheck {
+            watch,
+            checking: self.checking_apps,
+            checked: settings::apps_checked(&db, watch),
+            failed: failure.map(|f| f.failed).unwrap_or(0),
+        };
+        drop(db);
+        self.emit(Event::AppCheck(check));
     }
 
     fn watch_name(&self, id: WatchId) -> String {
@@ -775,10 +822,11 @@ impl Backend {
         let apps: Vec<crate::store::App> =
             self.db().watch_apps(watch).unwrap_or_default().into_iter().filter(|a| a.state != OnWatch::ToDelete).map(|a| a.app).collect();
         self.checking_apps = true;
+        self.emit_app_check();
         let internal = self.internal_tx.clone();
         tokio::spawn(async move {
-            let found = updates::find(apps, platform).await;
-            let _ = internal.send(Internal::AppUpdates { watch, found });
+            let (found, failed) = updates::find(apps, platform).await;
+            let _ = internal.send(Internal::AppUpdates { watch, found, failed, manual: force });
         });
     }
 
@@ -1395,6 +1443,8 @@ impl Backend {
                 }
             }
             Command::UpdateAllApps => self.install_found_updates(false),
+            Command::CheckAppUpdates => self.check_app_updates(true),
+            Command::CheckLanguageUpdates => self.control(Control::Language(languages::Op::Check)),
             Command::Languages => self.control(Control::Language(languages::Op::Refresh)),
             Command::LanguageOffers => self.control(Control::Language(languages::Op::Offers)),
             Command::AddLanguage(source) => self.control(Control::Language(languages::Op::Add(source))),
@@ -1526,9 +1576,10 @@ impl Backend {
                     self.alert(alerts::Alert::Firmware { watch: self.watch_name(watch), tag });
                 }
             }
-            Internal::AppUpdates { watch, found } => {
+            Internal::AppUpdates { watch, found, failed, manual } => {
                 self.checking_apps = false;
                 let _ = settings::set_apps_checked(&self.db(), watch, now());
+                let _ = settings::set_apps_check_failure(&self.db(), watch, failed, manual, now());
                 if self.active_id() != Some(watch) {
                     return;
                 }
@@ -2114,7 +2165,7 @@ async fn connect_and_run(
             job = Some(Job::install(ctx, &protocol, &watch, FirmwareSource::File(path), true));
         }
         Some(_) => ctx.firmware(Update::Failed("the watch did not restart into its recovery firmware".to_string())),
-        None => job = Some(Job::check(ctx, &watch, ctx.fresh_firmware.swap(false, Ordering::Relaxed))),
+        None => job = Some(Job::check(ctx, &watch, ctx.fresh_firmware.swap(false, Ordering::Relaxed), false)),
     }
 
     // Apps need PebbleOS, and the platform to pick a build.
@@ -2454,7 +2505,7 @@ async fn connect_and_run(
             _ = time_sync.tick() => {
                 let _ = protocol.send(endpoint::TIME, &session::time_message());
                 if release_stale(&ctx.releases) && !job.as_ref().is_some_and(|j| j.installing) {
-                    job = Some(Job::check(ctx, &watch, false));
+                    job = Some(Job::check(ctx, &watch, false, false));
                 }
                 let today = crate::host::Zone::now().date_naive();
                 if let (Some(h), Some((_, day))) = (health_watch, stats_sent) {
@@ -2637,13 +2688,12 @@ async fn connect_and_run(
                 }
                 Some(Control::CheckFirmware) => {
                     if !job.as_ref().is_some_and(|j| j.installing) {
-                        job = Some(Job::check(ctx, &watch, true));
+                        job = Some(Job::check(ctx, &watch, true, true));
                     }
                 }
                 Some(Control::InstallFirmware(source)) => {
-                    if job.as_ref().is_some_and(|j| j.installing) {
-                        ctx.emit(Event::Toast("An update is already being installed".to_string()));
-                    } else {
+                    // The window dims Update meanwhile.
+                    if !job.as_ref().is_some_and(|j| j.installing) {
                         job = Some(Job::install(ctx, &protocol, &watch, source, false));
                     }
                 }
@@ -2826,15 +2876,24 @@ impl Drop for Job {
 }
 
 impl Job {
-    fn check(ctx: &Ctx, watch: &WatchFirmware, fresh: bool) -> Job {
+    /// `manual`: asked for, so a failure shows at once.
+    fn check(ctx: &Ctx, watch: &WatchFirmware, fresh: bool, manual: bool) -> Job {
         let (events, updating, releases, watch) = (ctx.events.clone(), ctx.updating.clone(), ctx.releases.clone(), watch.clone());
-        let internal = ctx.internal.clone();
+        let (internal, store) = (ctx.internal.clone(), ctx.store.clone());
         let handle = tokio::spawn(async move {
             let emit = |u| {
                 report(&events, &updating, u);
             };
+            let check = |failed: bool| {
+                let (checked, since) = settings::firmware_checked(&apps::lock(&store));
+                let failed = failed || since.is_some_and(|s| now() - s >= QUIET_FAILURES);
+                let _ = events.try_send(Event::FirmwareCheck(FirmwareCheck { checked, failed }));
+            };
+            check(false);
             emit(Update::Checking);
-            match check_update(&releases, &watch, fresh).await {
+            let result = check_update(&releases, &watch, fresh, &store).await;
+            check(manual && result.is_err());
+            match result {
                 Ok(u) => {
                     if let Update::Available { tag, .. } = &u {
                         let _ = internal.send(Internal::FirmwareAvailable(tag.clone()));
@@ -2863,7 +2922,7 @@ impl Job {
                 FirmwareSource::Latest | FirmwareSource::LatestRecovery => {
                     let kind = if source == FirmwareSource::Latest { firmware::Kind::Normal } else { firmware::Kind::Recovery };
                     let client = firmware::client()?;
-                    let release = latest_release(&releases, &client, true).await?;
+                    let release = latest_release(&releases, &client, true, None).await?;
                     let asset = firmware::asset(&release, kind, &watch.hardware_revision)
                         .ok_or_else(|| anyhow!("PebbleOS {} has no build for {}", release.tag_name, watch.hardware_revision))?;
                     emit(Update::Downloading(0.0));
@@ -2933,7 +2992,12 @@ fn release_stale(cache: &Mutex<Lookup>) -> bool {
     cache.lock().expect("not poisoned").as_ref().is_none_or(|(at, _)| at.elapsed() >= RELEASE_AGE)
 }
 
-async fn latest_release(cache: &Mutex<Lookup>, client: &reqwest::Client, fresh: bool) -> Result<firmware::Release> {
+async fn latest_release(
+    cache: &Mutex<Lookup>,
+    client: &reqwest::Client,
+    fresh: bool,
+    store: Option<&apps::Db>,
+) -> Result<firmware::Release> {
     let cached = cache.lock().expect("not poisoned").clone();
     if let Some((at, result)) = cached {
         // Failed lookups count too. GitHub allows 60 unauthenticated requests an hour.
@@ -2943,12 +3007,15 @@ async fn latest_release(cache: &Mutex<Lookup>, client: &reqwest::Client, fresh: 
     }
     let result = firmware::latest_release(client).await.map_err(|e| format!("{e:#}"));
     *cache.lock().expect("not poisoned") = Some((Instant::now(), result.clone()));
+    if let Some(store) = store {
+        let _ = settings::set_firmware_checked(&apps::lock(store), now(), result.is_ok());
+    }
     result.map_err(|e| anyhow!(e))
 }
 
-async fn check_update(cache: &Mutex<Lookup>, watch: &WatchFirmware, fresh: bool) -> Result<Update> {
+async fn check_update(cache: &Mutex<Lookup>, watch: &WatchFirmware, fresh: bool, store: &apps::Db) -> Result<Update> {
     let client = firmware::client()?;
-    let release = latest_release(cache, &client, fresh).await?;
+    let release = latest_release(cache, &client, fresh, Some(store)).await?;
     let Some(asset) = firmware::asset(&release, firmware::Kind::Normal, &watch.hardware_revision) else {
         return Err(anyhow!("PebbleOS {} has no build for {}", release.tag_name, watch.hardware_revision));
     };

@@ -37,6 +37,10 @@ pub struct State {
     pub notify_history: RefCell<Vec<NotifyEntry>>,
     /// The active profile's health summary.
     pub health: RefCell<Option<Box<crate::backend::health::View>>>,
+    /// The last look for a PebbleOS release.
+    pub firmware_check: RefCell<Option<crate::backend::FirmwareCheck>>,
+    /// The last look for updates to the active watch's apps.
+    pub app_check: RefCell<Option<crate::backend::AppCheck>>,
     /// The active watch's language packs.
     pub languages: RefCell<Option<Box<crate::backend::languages::View>>>,
     /// The official packs, or why they could not be listed; `None` until asked for.
@@ -73,6 +77,8 @@ impl State {
             notify_apps: RefCell::default(),
             notify_history: RefCell::default(),
             health: RefCell::default(),
+            app_check: RefCell::default(),
+            firmware_check: RefCell::default(),
             languages: RefCell::default(),
             language_offers: RefCell::default(),
             watch_prefs: RefCell::default(),
@@ -116,6 +122,8 @@ impl State {
             Event::Health(v) => *self.health.borrow_mut() = v.clone(),
             Event::WatchPrefs(v) => *self.watch_prefs.borrow_mut() = Some(v.clone()),
             Event::Languages(v) => *self.languages.borrow_mut() = Some(v.clone()),
+            Event::AppCheck(c) => *self.app_check.borrow_mut() = Some(c.clone()),
+            Event::FirmwareCheck(c) => *self.firmware_check.borrow_mut() = Some(c.clone()),
             Event::LanguageOffers(o) => *self.language_offers.borrow_mut() = Some(o.clone()),
             Event::Profiles { list, active } => {
                 *self.profiles.borrow_mut() = list.clone();

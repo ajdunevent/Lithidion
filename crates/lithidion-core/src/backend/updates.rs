@@ -8,22 +8,25 @@ use pebble_protocol::hardware::AppPlatform;
 pub const EVERY: i64 = 24 * 3600;
 
 /// The store listing of each app that has a newer release there.
-pub async fn find(apps: Vec<App>, platform: AppPlatform) -> Vec<StoreApp> {
+/// The updates found, and how many apps could not be looked up.
+pub async fn find(apps: Vec<App>, platform: AppPlatform) -> (Vec<StoreApp>, usize) {
     let lookups = apps.into_iter().filter_map(|a| {
         let (source, id) = a.store.clone()?;
         let source = Source::from_key(&source)?;
         Some(async move {
             match appstore::app(source, id, platform).await {
-                Ok(found) if found.uuid == a.uuid && appstore::newer(&found.version, &a.version) => Some(found),
-                Ok(_) => None,
+                Ok(found) if found.uuid == a.uuid && appstore::newer(&found.version, &a.version) => Ok(Some(found)),
+                Ok(_) => Ok(None),
                 Err(e) => {
                     tracing::info!(app = %a.title, error = format!("{e:#}"), "update not looked up");
-                    None
+                    Err(())
                 }
             }
         })
     });
-    futures::future::join_all(lookups).await.into_iter().flatten().collect()
+    let results = futures::future::join_all(lookups).await;
+    let failed = results.iter().filter(|r| r.is_err()).count();
+    (results.into_iter().filter_map(|r| r.ok().flatten()).collect(), failed)
 }
 
 /// The updates still newer than what is installed.

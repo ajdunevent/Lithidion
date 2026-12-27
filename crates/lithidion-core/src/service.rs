@@ -55,7 +55,9 @@ impl Snapshot {
             | Event::Dictation(_)
             | Event::Settings(_)
             | Event::AppUpdates(_)
-            | Event::Languages(_) => Some((kind, None)),
+            | Event::Languages(_)
+            | Event::AppCheck(_)
+            | Event::FirmwareCheck(_) => Some((kind, None)),
             Event::App(uuid, _) => Some((kind, Some(*uuid))),
             _ => None,
         }

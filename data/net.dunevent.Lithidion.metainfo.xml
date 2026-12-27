@@ -68,6 +68,16 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.3.1" date="2026-12-27">
+      <description>
+        <p>See when updates were last checked, and check now.</p>
+        <ul>
+          <li>The Apps tab and the Language page say when no updates were found and when they last looked, with a Check now button</li>
+          <li>Apps that could not be looked up in the stores are counted instead of passing for up to date</li>
+          <li>Advanced checks for PebbleOS updates, with when it last looked, Check now, and Update</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-26">
       <description>
         <p>Choose your watch's language, and set daily goals.</p>

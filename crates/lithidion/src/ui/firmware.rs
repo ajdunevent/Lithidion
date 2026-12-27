@@ -1,7 +1,7 @@
 //! Asking before a firmware install, shared by the Watch tab and Advanced.
 
 use super::state::State;
-use crate::backend::{Command, FirmwareSource};
+use crate::backend::{Command, FirmwareSource, Update};
 use adw::prelude::*;
 use std::rc::Rc;
 
@@ -28,6 +28,19 @@ pub fn confirm(state: &Rc<State>, parent: &impl IsA<gtk::Widget>, heading: &str,
         }
     });
     alert.present(Some(parent));
+}
+
+/// Asks before installing the latest PebbleOS that was found.
+pub fn confirm_latest(state: &Rc<State>, button: &gtk::Button) {
+    let Update::Available { tag, size: bytes, missing } = state.firmware.borrow().clone() else { return };
+    let heading = if missing { "Install PebbleOS?" } else { "Update PebbleOS?" };
+    let body = format!(
+        "Lithidion downloads PebbleOS {} ({}) from its releases on GitHub and sends it to the watch. {}",
+        version(&tag),
+        size(bytes),
+        WHAT_HAPPENS
+    );
+    confirm(state, button, heading, &body, if missing { "Install" } else { "Update" }, FirmwareSource::Latest);
 }
 
 pub fn install(state: &State, source: FirmwareSource) {
