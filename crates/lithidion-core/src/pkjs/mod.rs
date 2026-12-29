@@ -6,6 +6,7 @@
 //! WebSockets go through Lithidion and only while the app is allowed network access.
 
 mod engine;
+pub use engine::prepare_main_thread;
 mod socket;
 
 use crate::store::{ProfileId, Store};

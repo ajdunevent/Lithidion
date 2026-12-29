@@ -42,6 +42,22 @@ pub fn function(ctx: &jsc::Context, name: &str, f: impl Fn(&[jsc::Value]) -> Opt
     }
 }
 
+/// JavaScriptCore's main run loop is left unset outside WebKit, and a script's first full garbage
+/// collection then crashes. Has to be called on the main thread before any context is made.
+pub fn prepare_main_thread() {
+    extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
+    }
+    let name = c"_ZN3WTF7RunLoop14initializeMainEv";
+    let f = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
+    if f.is_null() {
+        tracing::warn!("JavaScriptCore's main run loop cannot be set up");
+        return;
+    }
+    let f: extern "C" fn() = unsafe { std::mem::transmute(f) };
+    f();
+}
+
 /// Runs `code`, logging what it throws; the source name shows in the log.
 pub fn run(ctx: &jsc::Context, code: &str, source: &str) -> Option<jsc::Value> {
     let v = ctx.evaluate_with_source_uri(code, source, 1);

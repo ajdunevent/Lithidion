@@ -23,6 +23,7 @@ fn main() -> std::process::ExitCode {
         .init();
     // JavaScriptCore takes the first thread to use it as its main thread; this one outlives every
     // script.
+    lithidion_core::pkjs::prepare_main_thread();
     let _jsc = javascriptcore6::Context::new();
     host::detect();
     tracing::info!(zone = %backend::time_zone(), "time zone");

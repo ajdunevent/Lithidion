@@ -68,6 +68,14 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.3.5" date="2026-12-29">
+      <description>
+        <p>Fixes a crash in the background service.</p>
+        <ul>
+          <li>The background service no longer crashes a few minutes after a watch app's script starts, which kept interrupting the watch connection and location lookups</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.4" date="2026-12-29">
       <description>
         <p>Finds your location on more phones.</p>
