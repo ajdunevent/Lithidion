@@ -24,6 +24,8 @@ const START: Duration = Duration::from_secs(180);
 const FRESH: Duration = Duration::from_secs(60);
 /// A failure is given again for this long instead of asking the portal.
 const BACKOFF: Duration = Duration::from_secs(30);
+/// A city lookup with nothing by then asks for an exact fix.
+const FALLBACK: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fix {
@@ -53,11 +55,11 @@ pub trait Portal: Send + Sync + 'static {
     fn close(&self, session: Self::Session) -> impl Future<Output = ()> + Send;
 }
 
-/// One session from creation to close.
-async fn session<P: Portal>(portal: &P, exact: bool) -> Result<Fix> {
+/// One session from creation to close, or until `stop`, which gives `None`.
+async fn session<P: Portal>(portal: &P, exact: bool, stop: impl Future<Output = ()>) -> Result<Option<Fix>> {
     let session = bounded(CALL, portal.create(exact)).await?;
     let id = P::id(&session);
-    let result = async {
+    let lookup = async {
         let mut updates = bounded(CALL, portal.updates(&session)).await?;
         bounded(START, portal.start(&session)).await.context("location was not allowed")?;
         let mine = async {
@@ -72,8 +74,11 @@ async fn session<P: Portal>(portal: &P, exact: bool) -> Result<Fix> {
             .await
             .map_err(|_| anyhow!("the location did not arrive"))?
             .ok_or_else(|| anyhow!("the location did not arrive"))
-    }
-    .await;
+    };
+    let result = tokio::select! {
+        r = lookup => r.map(Some),
+        _ = stop => Ok(None),
+    };
     if tokio::time::timeout(CALL, portal.close(session)).await.is_err() {
         tracing::info!("location session close did not answer");
     }
@@ -85,11 +90,21 @@ async fn bounded<T>(limit: Duration, call: impl Future<Output = Result<T>>) -> R
 }
 
 type Pending = Shared<BoxFuture<'static, Result<Fix, String>>>;
+type Closed = Shared<BoxFuture<'static, ()>>;
+
+struct Lookup {
+    /// Tells this lookup apart from a later one at the same accuracy.
+    n: u64,
+    pending: Pending,
+    closed: Closed,
+    /// Makes a city lookup give way to an exact one.
+    give_way: Option<tokio::sync::oneshot::Sender<()>>,
+}
 
 #[derive(Default)]
 struct State {
-    /// By accuracy (`true` for exact), with a number telling requests apart.
-    pending: HashMap<bool, (u64, Pending)>,
+    /// By accuracy (`true` for exact).
+    pending: HashMap<bool, Lookup>,
     fixes: HashMap<bool, (Instant, Fix)>,
     failures: HashMap<bool, (Instant, String)>,
     next: u64,
@@ -123,39 +138,88 @@ impl<P: Portal> Locator<P> {
                     return Err(anyhow!(e.clone()));
                 }
             }
-            match s.pending.get(&exact) {
-                Some((_, p)) => p.clone(),
-                None => {
-                    s.next += 1;
-                    let n = s.next;
-                    let (portal, state) = (self.portal.clone(), self.state.clone());
-                    // Spawned so a caller that gives up cannot keep the session from closing.
-                    let task = tokio::spawn(async move {
-                        let result = session(portal.as_ref(), exact).await.map_err(|e| format!("{e:#}"));
-                        let mut s = state.lock().expect("not poisoned");
-                        if s.pending.get(&exact).is_some_and(|(m, _)| *m == n) {
-                            s.pending.remove(&exact);
-                        }
-                        match &result {
-                            Ok(fix) => {
-                                s.fixes.insert(exact, (Instant::now(), fix.clone()));
-                                s.failures.remove(&exact);
-                            }
-                            Err(e) => {
-                                s.failures.insert(exact, (Instant::now(), e.clone()));
-                            }
-                        }
-                        result
-                    });
-                    let p: Pending =
-                        async move { task.await.unwrap_or_else(|e| Err(format!("the location lookup stopped: {e}"))) }.boxed().shared();
-                    s.pending.insert(exact, (n, p.clone()));
-                    p
+            // One lookup at a time: one app's portal sessions may share a GeoClue client, so
+            // closing one could stop the others.
+            if let Some(l) = s.pending.get(&true) {
+                l.pending.clone()
+            } else if let Some(l) = s.pending.get_mut(&false) {
+                if exact {
+                    if let Some(give_way) = l.give_way.take() {
+                        let _ = give_way.send(());
+                    }
+                    let after = l.closed.clone();
+                    begin(&self.portal, &self.state, &mut s, true, Some(after))
+                } else {
+                    l.pending.clone()
                 }
+            } else {
+                begin(&self.portal, &self.state, &mut s, exact, None)
             }
         };
         pending.await.map_err(|e| anyhow!(e))
     }
+}
+
+/// Starts a lookup once `after` has closed. A city lookup that finds nothing within `FALLBACK`,
+/// or is asked to give way, ends with the exact lookup's answer instead.
+fn begin<P: Portal>(portal: &Arc<P>, state: &Arc<Mutex<State>>, s: &mut State, exact: bool, after: Option<Closed>) -> Pending {
+    s.next += 1;
+    let n = s.next;
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel::<()>();
+    let (give_way, gave_way) = tokio::sync::oneshot::channel::<()>();
+    let (portal, state) = (portal.clone(), state.clone());
+    // Spawned so a caller that gives up cannot keep the session from closing.
+    let task = tokio::spawn(async move {
+        if let Some(after) = after {
+            after.await;
+        }
+        let began = Instant::now();
+        let stop = async move {
+            if exact {
+                std::future::pending::<()>().await
+            }
+            tokio::select! {
+                _ = gave_way => {}
+                _ = tokio::time::sleep(FALLBACK) => {}
+            }
+        };
+        let found = session(portal.as_ref(), exact, stop).await;
+        let _ = closed_tx.send(());
+        let result = match found {
+            Ok(Some(fix)) => Ok(fix),
+            Err(e) => Err(format!("{e:#}")),
+            Ok(None) => {
+                let exact_lookup = {
+                    let mut s = state.lock().expect("not poisoned");
+                    match s.pending.get(&true) {
+                        Some(l) => l.pending.clone(),
+                        None => begin(&portal, &state, &mut s, true, None),
+                    }
+                };
+                tokio::time::timeout(WAIT.saturating_sub(began.elapsed()), exact_lookup)
+                    .await
+                    .unwrap_or_else(|_| Err("the location did not arrive".to_string()))
+            }
+        };
+        let mut s = state.lock().expect("not poisoned");
+        if s.pending.get(&exact).is_some_and(|l| l.n == n) {
+            s.pending.remove(&exact);
+        }
+        match &result {
+            Ok(fix) => {
+                s.fixes.insert(exact, (Instant::now(), fix.clone()));
+                s.failures.remove(&exact);
+            }
+            Err(e) => {
+                s.failures.insert(exact, (Instant::now(), e.clone()));
+            }
+        }
+        result
+    });
+    let pending: Pending = async move { task.await.unwrap_or_else(|e| Err(format!("the location lookup stopped: {e}"))) }.boxed().shared();
+    let closed: Closed = closed_rx.map(|_| ()).boxed().shared();
+    s.pending.insert(exact, Lookup { n, pending: pending.clone(), closed, give_way: (!exact).then_some(give_way) });
+    pending
 }
 
 /// The location portal through ashpd.
@@ -231,18 +295,28 @@ mod tests {
         Hang,
         /// Answers a moment later, first for another session.
         AnswerLate,
+        /// Answers exact sessions only, as GPS alone would.
+        ExactOnly,
     }
 
     struct Fake {
         behaviour: Mutex<Behaviour>,
         open: Arc<AtomicUsize>,
+        /// The most sessions open at once.
+        most: AtomicUsize,
         created: AtomicUsize,
         sent: broadcast::Sender<(String, bool)>,
     }
 
     impl Fake {
         fn new(behaviour: Behaviour) -> Fake {
-            Fake { behaviour: Mutex::new(behaviour), open: Arc::default(), created: AtomicUsize::new(0), sent: broadcast::channel(16).0 }
+            Fake {
+                behaviour: Mutex::new(behaviour),
+                open: Arc::default(),
+                most: AtomicUsize::new(0),
+                created: AtomicUsize::new(0),
+                sent: broadcast::channel(16).0,
+            }
         }
     }
 
@@ -255,7 +329,8 @@ mod tests {
 
         async fn create(&self, exact: bool) -> Result<(String, bool)> {
             let n = self.created.fetch_add(1, Ordering::SeqCst);
-            self.open.fetch_add(1, Ordering::SeqCst);
+            let open = self.open.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(open, Ordering::SeqCst);
             Ok((format!("/session/{n}"), exact))
         }
 
@@ -280,6 +355,12 @@ mod tests {
                 Behaviour::Hang => std::future::pending().await,
                 Behaviour::Answer => {
                     let _ = self.sent.send(s.clone());
+                    Ok(())
+                }
+                Behaviour::ExactOnly => {
+                    if s.1 {
+                        let _ = self.sent.send(s.clone());
+                    }
                     Ok(())
                 }
                 Behaviour::AnswerLate => {
@@ -385,5 +466,47 @@ mod tests {
         tokio::time::sleep(BACKOFF + Duration::from_secs(1)).await;
         assert!(l.locate(true, Duration::ZERO).await.is_ok());
         assert_eq!(fake.created.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_city_lookup_falls_back_to_exact() {
+        let fake = Arc::new(Fake::new(Behaviour::ExactOnly));
+        let l = Locator::new(fake.clone());
+        let began = Instant::now();
+        assert_eq!(l.locate(false, Duration::ZERO).await.unwrap().accuracy, 5.0);
+        assert!(began.elapsed() >= FALLBACK && began.elapsed() < WAIT);
+        settle().await;
+        assert_eq!(fake.created.load(Ordering::SeqCst), 2);
+        assert_eq!(fake.most.load(Ordering::SeqCst), 1);
+        assert_eq!(fake.open.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_exact_request_replaces_a_running_city_lookup() {
+        let fake = Arc::new(Fake::new(Behaviour::ExactOnly));
+        let l = Arc::new(Locator::new(fake.clone()));
+        let city = tokio::spawn({
+            let l = l.clone();
+            async move { l.locate(false, Duration::ZERO).await }
+        });
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let began = Instant::now();
+        assert_eq!(l.locate(true, Duration::ZERO).await.unwrap().accuracy, 5.0);
+        assert_eq!(city.await.unwrap().unwrap().accuracy, 5.0);
+        assert!(began.elapsed() < Duration::from_secs(1));
+        settle().await;
+        assert_eq!(fake.created.load(Ordering::SeqCst), 2);
+        assert_eq!(fake.most.load(Ordering::SeqCst), 1);
+        assert_eq!(fake.open.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_city_request_joins_a_running_exact_lookup() {
+        let fake = Arc::new(Fake::new(Behaviour::AnswerLate));
+        let l = Locator::new(fake.clone());
+        let (exact, city) = tokio::join!(l.locate(true, Duration::ZERO), l.locate(false, Duration::ZERO));
+        assert_eq!(exact.unwrap().accuracy, 5.0);
+        assert_eq!(city.unwrap().accuracy, 5.0);
+        assert_eq!(fake.created.load(Ordering::SeqCst), 1);
     }
 }

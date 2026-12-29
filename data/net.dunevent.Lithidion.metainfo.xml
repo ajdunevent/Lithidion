@@ -68,6 +68,16 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.3.4" date="2026-12-29">
+      <description>
+        <p>Finds your location on more phones.</p>
+        <ul>
+          <li>When the phone can't place you roughly, weather and watch apps get the precise location instead, which helps phones whose rough location has no data for your area</li>
+          <li>Location lookups take turns, so weather and a watch app asking at once no longer keep each other from getting a location</li>
+          <li>Weather services are sent your location rounded to about a kilometre</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-12-29">
       <description>
         <p>Makes location for watch apps work reliably, and keeps your Catalog search.</p>

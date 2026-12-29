@@ -409,7 +409,13 @@ pub async fn locate(exact: bool, max_age: Duration) -> Result<Fix> {
 /// The device's location, city-accurate.
 pub async fn current_location() -> Result<Place> {
     let fix = locate(false, Duration::ZERO).await?;
-    Ok(Place { name: fix.description.unwrap_or_else(|| "Current Location".to_string()), latitude: fix.latitude, longitude: fix.longitude })
+    // A city lookup can be answered by an exact fix, which weather services need not see.
+    let round = |d: f64| (d * 100.0).round() / 100.0;
+    Ok(Place {
+        name: fix.description.unwrap_or_else(|| "Current Location".to_string()),
+        latitude: round(fix.latitude),
+        longitude: round(fix.longitude),
+    })
 }
 
 /// The watch's record for a place.
