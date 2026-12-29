@@ -45,3 +45,6 @@ sha2 = "0.10"
 [features]
 # Helpers for the window's tests.
 test-support = []
+
+[dev-dependencies]
+tokio = { version = "1.54.0", features = ["test-util"] }

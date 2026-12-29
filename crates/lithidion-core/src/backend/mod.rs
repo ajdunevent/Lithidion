@@ -26,6 +26,7 @@ pub mod health;
 pub mod languages;
 pub use session::time_zone;
 mod link;
+mod location;
 mod music;
 mod notify;
 mod pbw;

@@ -364,7 +364,8 @@
   const locate = (ok, fail, options, watch) => {
     const id = nextFix++;
     located.set(id, { ok, fail, watch });
-    call('location', { id, timeout: options && options.timeout > 0 ? options.timeout : 0 });
+    const ms = (v) => (v > 0 && Number.isFinite(v) ? Math.floor(v) : 0);
+    call('location', { id, timeout: ms(options && options.timeout), maximumAge: ms(options && options.maximumAge) });
     return id;
   };
   global.navigator = {

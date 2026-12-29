@@ -68,6 +68,16 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.3.2" date="2026-12-29">
+      <description>
+        <p>Fixes location lookups slowing down the phone over time.</p>
+        <ul>
+          <li>Every location lookup now closes its session with the location portal, including when it fails or times out; open sessions could build up until other apps were slow to start</li>
+          <li>Lookups at the same time share one request, and a fix from the last minute is reused</li>
+          <li>Watch apps get the location they asked for, never a less accurate one meant for weather</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-27">
       <description>
         <p>See when updates were last checked, and check now.</p>

@@ -389,7 +389,8 @@ impl Host {
             }
             "location" => {
                 let v = parsed();
-                self.locate(v["id"].as_u64().unwrap_or(0), v["timeout"].as_u64().unwrap_or(0));
+                let ms = |k: &str| v[k].as_u64().unwrap_or(0);
+                self.locate(ms("id"), ms("timeout"), ms("maximumAge"));
                 None
             }
             other => {
@@ -476,7 +477,7 @@ impl Host {
         Some(json!({ "url": url }))
     }
 
-    fn locate(&self, id: u64, timeout_ms: u64) {
+    fn locate(&self, id: u64, timeout_ms: u64, max_age_ms: u64) {
         let tx = self.to_self.clone();
         if !self.script.location {
             let _ = tx.send_blocking(In::Location(
@@ -486,12 +487,13 @@ impl Host {
         }
         let limit = Duration::from_millis(if timeout_ms == 0 { 60_000 } else { timeout_ms });
         self.rt.spawn(async move {
-            let reply = match tokio::time::timeout(limit, crate::backend::weather::locate(true)).await {
+            let max_age = Duration::from_millis(max_age_ms);
+            let reply = match tokio::time::timeout(limit, crate::backend::weather::locate(true, max_age)).await {
                 Ok(Ok(p)) => json!({
                     "id": id,
                     "coords": { "latitude": p.latitude, "longitude": p.longitude, "accuracy": p.accuracy,
                                 "altitude": null, "altitudeAccuracy": null, "heading": null, "speed": null },
-                    "timestamp": chrono::Utc::now().timestamp_millis(),
+                    "timestamp": p.timestamp,
                 }),
                 Ok(Err(e)) => json!({ "id": id, "error": { "code": 2, "message": format!("{e:#}") } }),
                 Err(_) => json!({ "id": id, "error": { "code": 3, "message": "the location did not arrive in time" } }),

@@ -398,41 +398,17 @@ pub async fn search(name: String) -> Result<Vec<Place>> {
         .unwrap_or_default())
 }
 
-/// A position from the location portal.
-pub struct Fix {
-    pub latitude: f64,
-    pub longitude: f64,
-    /// Metres.
-    pub accuracy: f64,
-    pub description: Option<String>,
-}
+pub use super::location::Fix;
 
-/// The device's location through the location portal: to the street when `exact`, else to the
-/// city.
-pub async fn locate(exact: bool) -> Result<Fix> {
-    use ashpd::desktop::location::{Accuracy, CreateSessionOptions, LocationProxy};
-    use futures::StreamExt;
-    let proxy = LocationProxy::new().await.context("the location portal is not available")?;
-    let accuracy = if exact { Accuracy::Exact } else { Accuracy::City };
-    let session = proxy.create_session(CreateSessionOptions::default().set_accuracy(accuracy)).await?;
-    let mut updates = proxy.receive_location_updated().await?;
-    proxy.start(&session, None, Default::default()).await.context("location was not allowed")?;
-    let location = tokio::time::timeout(Duration::from_secs(60), updates.next())
-        .await
-        .map_err(|_| anyhow!("the location did not arrive"))?
-        .ok_or_else(|| anyhow!("the location did not arrive"))?;
-    let _ = session.close().await;
-    Ok(Fix {
-        latitude: location.latitude(),
-        longitude: location.longitude(),
-        accuracy: location.accuracy(),
-        description: location.description().filter(|d| !d.is_empty()).map(str::to_string),
-    })
+/// The device's location: to the street when `exact`, else to the city. A fix up to `max_age`
+/// or a minute old, whichever is longer, may be reused.
+pub async fn locate(exact: bool, max_age: Duration) -> Result<Fix> {
+    super::location::locator().locate(exact, max_age).await
 }
 
 /// The device's location, city-accurate.
 pub async fn current_location() -> Result<Place> {
-    let fix = locate(false).await?;
+    let fix = locate(false, Duration::ZERO).await?;
     Ok(Place { name: fix.description.unwrap_or_else(|| "Current Location".to_string()), latitude: fix.latitude, longitude: fix.longitude })
 }
 
