@@ -68,6 +68,17 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.3.3" date="2026-12-29">
+      <description>
+        <p>Makes location for watch apps work reliably, and keeps your Catalog search.</p>
+        <ul>
+          <li>A location lookup no longer waits forever if the location portal stops answering, which could stop later lookups until Lithidion restarted</li>
+          <li>Denying location access ends the lookup at once</li>
+          <li>Watch apps that follow the location keep getting it: a slow first fix arrives once it is found, instead of the app waiting forever, and the location is looked up again every minute</li>
+          <li>The Catalog's search carries over when switching between watchfaces and apps</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-12-29">
       <description>
         <p>Fixes location lookups slowing down the phone over time.</p>

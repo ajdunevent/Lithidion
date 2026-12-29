@@ -148,7 +148,7 @@ fn list_page(state: &Rc<State>, nav: &adw::NavigationView, shelf: Shelf, kind: K
 }
 
 /// One kind's home: search, collections, categories.
-fn kind_home(state: &Rc<State>, nav: &adw::NavigationView, kind: Kind) -> gtk::ScrolledWindow {
+fn kind_home(state: &Rc<State>, nav: &adw::NavigationView, kind: Kind) -> (gtk::ScrolledWindow, gtk::SearchEntry) {
     let content = column();
     let search = gtk::SearchEntry::builder()
         .placeholder_text(match kind {
@@ -252,7 +252,7 @@ fn kind_home(state: &Rc<State>, nav: &adw::NavigationView, kind: Kind) -> gtk::S
             });
         });
     }
-    scroller
+    (scroller, search)
 }
 
 /// The store, with watchfaces and apps as two views.
@@ -262,8 +262,18 @@ pub(super) fn catalog_sources(state: &State) -> Vec<Source> {
 
 pub fn store_page(state: &Rc<State>, nav: &adw::NavigationView) -> adw::NavigationPage {
     let stack = adw::ViewStack::new();
-    stack.add_titled_with_icon(&kind_home(state, nav, Kind::Watchface), Some("faces"), "Watchfaces", "lithidion-watch-symbolic");
-    stack.add_titled_with_icon(&kind_home(state, nav, Kind::Watchapp), Some("apps"), "Apps", "lithidion-grid-symbolic");
+    let (faces, faces_search) = kind_home(state, nav, Kind::Watchface);
+    let (apps, apps_search) = kind_home(state, nav, Kind::Watchapp);
+    stack.add_titled_with_icon(&faces, Some("faces"), "Watchfaces", "lithidion-watch-symbolic");
+    stack.add_titled_with_icon(&apps, Some("apps"), "Apps", "lithidion-grid-symbolic");
+    stack.connect_visible_child_name_notify(move |s| {
+        let (from, to) =
+            if s.visible_child_name().as_deref() == Some("apps") { (&faces_search, &apps_search) } else { (&apps_search, &faces_search) };
+        if to.text() != from.text() {
+            to.set_text(&from.text());
+            to.set_position(-1);
+        }
+    });
     let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
     let header = adw::HeaderBar::builder().title_widget(&switcher).build();
     let toolbar = adw::ToolbarView::new();

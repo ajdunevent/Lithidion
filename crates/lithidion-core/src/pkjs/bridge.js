@@ -365,7 +365,7 @@
     const id = nextFix++;
     located.set(id, { ok, fail, watch });
     const ms = (v) => (v > 0 && Number.isFinite(v) ? Math.floor(v) : 0);
-    call('location', { id, timeout: ms(options && options.timeout), maximumAge: ms(options && options.maximumAge) });
+    call('location', { id, timeout: ms(options && options.timeout), maximumAge: ms(options && options.maximumAge), watch });
     return id;
   };
   global.navigator = {
@@ -375,7 +375,7 @@
     geolocation: {
       getCurrentPosition: (ok, fail, options) => { locate(ok, fail, options, false); },
       watchPosition: (ok, fail, options) => locate(ok, fail, options, true),
-      clearWatch: (id) => { located.delete(id); },
+      clearWatch: (id) => { if (located.delete(id)) call('unlocate', String(id)); },
     },
   };
 

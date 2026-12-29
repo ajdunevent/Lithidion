@@ -16,6 +16,10 @@ use tokio::time::Instant;
 
 /// How long the portal is given for a fix.
 const WAIT: Duration = Duration::from_secs(60);
+/// For each portal call, which can hang if the portal restarts.
+const CALL: Duration = Duration::from_secs(10);
+/// Starting can wait on a permission dialog.
+const START: Duration = Duration::from_secs(180);
 /// A fix this recent is reused whatever the caller asks for.
 const FRESH: Duration = Duration::from_secs(60);
 /// A failure is given again for this long instead of asking the portal.
@@ -51,11 +55,11 @@ pub trait Portal: Send + Sync + 'static {
 
 /// One session from creation to close.
 async fn session<P: Portal>(portal: &P, exact: bool) -> Result<Fix> {
-    let session = portal.create(exact).await?;
+    let session = bounded(CALL, portal.create(exact)).await?;
     let id = P::id(&session);
     let result = async {
-        let mut updates = portal.updates(&session).await?;
-        portal.start(&session).await.context("location was not allowed")?;
+        let mut updates = bounded(CALL, portal.updates(&session)).await?;
+        bounded(START, portal.start(&session)).await.context("location was not allowed")?;
         let mine = async {
             while let Some(u) = updates.next().await {
                 if u.session == id {
@@ -70,8 +74,14 @@ async fn session<P: Portal>(portal: &P, exact: bool) -> Result<Fix> {
             .ok_or_else(|| anyhow!("the location did not arrive"))
     }
     .await;
-    portal.close(session).await;
+    if tokio::time::timeout(CALL, portal.close(session)).await.is_err() {
+        tracing::info!("location session close did not answer");
+    }
     result
+}
+
+async fn bounded<T>(limit: Duration, call: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(limit, call).await.map_err(|_| anyhow!("the location portal did not answer"))?
 }
 
 type Pending = Shared<BoxFuture<'static, Result<Fix, String>>>;
@@ -189,7 +199,8 @@ impl Portal for Ashpd {
     }
 
     async fn start(&self, s: &AshpdSession) -> Result<()> {
-        s.proxy.start(&s.session, None, Default::default()).await?;
+        // A denial arrives as the request's response, not as an error from the call.
+        s.proxy.start(&s.session, None, Default::default()).await?.response()?;
         Ok(())
     }
 
@@ -216,6 +227,8 @@ mod tests {
         Answer,
         FailStart,
         Silent,
+        /// The portal never answers the start.
+        Hang,
         /// Answers a moment later, first for another session.
         AnswerLate,
     }
@@ -264,6 +277,7 @@ mod tests {
             match behaviour {
                 Behaviour::FailStart => Err(anyhow!("refused")),
                 Behaviour::Silent => Ok(()),
+                Behaviour::Hang => std::future::pending().await,
                 Behaviour::Answer => {
                     let _ = self.sent.send(s.clone());
                     Ok(())
@@ -300,6 +314,20 @@ mod tests {
             settle().await;
             assert_eq!(fake.open.load(Ordering::SeqCst), 0);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hung_start_ends_and_does_not_block_later_requests() {
+        let fake = Arc::new(Fake::new(Behaviour::Hang));
+        let l = Locator::new(fake.clone());
+        let ended = tokio::time::timeout(START + WAIT, l.locate(true, Duration::ZERO)).await;
+        assert!(ended.expect("the lookup ended").is_err());
+        settle().await;
+        assert_eq!(fake.open.load(Ordering::SeqCst), 0);
+        *fake.behaviour.lock().unwrap() = Behaviour::Answer;
+        tokio::time::sleep(BACKOFF + Duration::from_secs(1)).await;
+        assert!(l.locate(true, Duration::ZERO).await.is_ok());
+        assert_eq!(fake.created.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test(start_paused = true)]
