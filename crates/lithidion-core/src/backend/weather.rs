@@ -398,24 +398,23 @@ pub async fn search(name: String) -> Result<Vec<Place>> {
         .unwrap_or_default())
 }
 
-pub use super::location::Fix;
+pub use super::location::{rounded, Fix, Follower};
 
 /// The device's location: to the street when `exact`, else to the city. A fix up to `max_age`
-/// or a minute old, whichever is longer, may be reused.
+/// or five minutes old, whichever is longer, may be reused.
 pub async fn locate(exact: bool, max_age: Duration) -> Result<Fix> {
     super::location::locator().locate(exact, max_age).await
+}
+
+/// Follows the device's location, exactly, until dropped.
+pub fn follow() -> Follower {
+    super::location::locator().follow()
 }
 
 /// The device's location, city-accurate.
 pub async fn current_location() -> Result<Place> {
     let fix = locate(false, Duration::ZERO).await?;
-    // A city lookup can be answered by an exact fix, which weather services need not see.
-    let round = |d: f64| (d * 100.0).round() / 100.0;
-    Ok(Place {
-        name: fix.description.unwrap_or_else(|| "Current Location".to_string()),
-        latitude: round(fix.latitude),
-        longitude: round(fix.longitude),
-    })
+    Ok(Place { name: fix.description.unwrap_or_else(|| "Current Location".to_string()), latitude: fix.latitude, longitude: fix.longitude })
 }
 
 /// The watch's record for a place.

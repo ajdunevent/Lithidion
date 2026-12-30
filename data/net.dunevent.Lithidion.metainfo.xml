@@ -68,6 +68,17 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.3.6" date="2026-12-29">
+      <description>
+        <p>Makes location for watch apps steadier and lighter on the phone.</p>
+        <ul>
+          <li>A location found is shared by everything that asks for one in the next five minutes, so the phone looks it up far less often</li>
+          <li>Watch apps that follow the location share one lookup that stays open while they run, with a new position about once a minute</li>
+          <li>Watch apps that follow the location no longer drop back to waiting once they have had a location</li>
+          <li>Watch apps that don't ask for a precise location get one rounded to about a kilometre</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.5" date="2026-12-29">
       <description>
         <p>Fixes a crash in the background service.</p>

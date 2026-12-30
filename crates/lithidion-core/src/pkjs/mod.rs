@@ -402,7 +402,8 @@ impl Host {
             "location" => {
                 let v = parsed();
                 let ms = |k: &str| v[k].as_u64().unwrap_or(0);
-                self.locate(ms("id"), ms("timeout"), ms("maximumAge"), v["watch"].as_bool().unwrap_or(false));
+                let flag = |k: &str| v[k].as_bool().unwrap_or(false);
+                self.locate(ms("id"), ms("timeout"), ms("maximumAge"), flag("high"), flag("watch"));
                 None
             }
             "unlocate" => {
@@ -495,7 +496,7 @@ impl Host {
         Some(json!({ "url": url }))
     }
 
-    fn locate(&self, id: u64, timeout_ms: u64, max_age_ms: u64, watch: bool) {
+    fn locate(&self, id: u64, timeout_ms: u64, max_age_ms: u64, high: bool, watch: bool) {
         let tx = self.to_self.clone();
         if !self.script.location {
             let _ = tx.send_blocking(In::Location(
@@ -505,13 +506,21 @@ impl Host {
         }
         let limit = Duration::from_millis(if timeout_ms == 0 { 60_000 } else { timeout_ms });
         let max_age = Duration::from_millis(max_age_ms);
+        let send = move |reply| {
+            let tx = tx.clone();
+            async move { tx.send(In::Location(location_reply(id, reply))).await.is_ok() }
+        };
         let task = self.rt.spawn(async move {
-            let lookup = move || crate::backend::weather::locate(true, max_age);
-            locating(lookup, limit, watch, |reply| {
-                let tx = tx.clone();
-                async move { tx.send(In::Location(location_reply(id, reply))).await.is_ok() }
-            })
-            .await;
+            if watch {
+                let follower = crate::backend::weather::follow();
+                let fixes = futures::stream::unfold(follower, |mut f| async move {
+                    let next = f.next().await;
+                    Some((next, f))
+                });
+                following(fixes, limit, high, send).await;
+            } else {
+                once(crate::backend::weather::locate(high, max_age), limit, send).await;
+            }
         });
         if watch {
             self.locating.borrow_mut().insert(id, task.abort_handle());
@@ -539,39 +548,58 @@ fn location_reply(id: u64, l: Located) -> serde_json::Value {
     }
 }
 
-/// How often a watched position is looked up again.
-const WATCH_EVERY: Duration = Duration::from_secs(60);
-
-/// One lookup, or for `watch` lookups until stopped, as browsers do: a timeout is reported, and
-/// the lookup goes on, so the fix still arrives. `send` answers false once the script is gone.
-async fn locating<L, LF, S, SF>(lookup: L, limit: Duration, watch: bool, send: S)
+/// One lookup, with its timeout reported as browsers do.
+async fn once<S, SF>(lookup: impl std::future::Future<Output = anyhow::Result<crate::backend::weather::Fix>>, limit: Duration, send: S)
 where
-    L: Fn() -> LF,
-    LF: std::future::Future<Output = anyhow::Result<crate::backend::weather::Fix>>,
     S: Fn(Located) -> SF,
     SF: std::future::Future<Output = bool>,
 {
-    let result = |r: anyhow::Result<crate::backend::weather::Fix>| match r {
-        Ok(p) => Located::Fix(p),
-        Err(e) => Located::Failed(format!("{e:#}")),
+    let reply = match tokio::time::timeout(limit, lookup).await {
+        Ok(Ok(p)) => Located::Fix(p),
+        Ok(Err(e)) => Located::Failed(format!("{e:#}")),
+        Err(_) => Located::TimedOut,
     };
+    send(reply).await;
+}
+
+/// Every fix of a followed location until the script is gone. Only the first fix can time out,
+/// and the timeout does not end the watch.
+async fn following<S, SF>(
+    fixes: impl futures::Stream<Item = anyhow::Result<crate::backend::weather::Fix>>,
+    limit: Duration,
+    high: bool,
+    send: S,
+) where
+    S: Fn(Located) -> SF,
+    SF: std::future::Future<Output = bool>,
+{
+    use futures::StreamExt;
+    tokio::pin!(fixes);
+    let deadline = tokio::time::sleep(limit);
+    tokio::pin!(deadline);
+    let mut waiting = true;
     loop {
-        let pending = lookup();
-        tokio::pin!(pending);
-        let reply = match tokio::time::timeout(limit, &mut pending).await {
-            Ok(r) => result(r),
-            Err(_) if !watch => Located::TimedOut,
-            Err(_) => {
+        let next = tokio::select! {
+            n = fixes.next() => n,
+            _ = &mut deadline, if waiting => {
+                waiting = false;
                 if !send(Located::TimedOut).await {
                     return;
                 }
-                result(pending.await)
+                continue;
             }
         };
-        if !send(reply).await || !watch {
+        let reply = match next {
+            Some(Ok(p)) => {
+                waiting = false;
+                Located::Fix(if high { p } else { crate::backend::weather::rounded(p) })
+            }
+            Some(Err(e)) => Located::Failed(format!("{e:#}")),
+            None => return,
+        };
+        if !send(reply).await {
             return;
         }
-        tokio::time::sleep(WATCH_EVERY).await;
     }
 }
 
@@ -660,12 +688,13 @@ pub fn token(seed: &str, app: Uuid) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{locating, Located};
+    use super::{following, once, Located};
     use crate::backend::weather::Fix;
     use std::sync::{Arc as A, Mutex as M};
+    use std::time::Duration as D;
 
-    fn fix() -> Fix {
-        Fix { latitude: 1.0, longitude: 2.0, accuracy: 5.0, description: None, timestamp: 0 }
+    fn fix(accuracy: f64) -> Fix {
+        Fix { latitude: 1.234, longitude: 2.345, accuracy, description: None, timestamp: 0 }
     }
 
     fn label(l: &Located) -> &'static str {
@@ -676,53 +705,63 @@ mod tests {
         }
     }
 
-    /// GPS Location's pattern: a 5 second timeout, and a fix that takes 8.
+    /// Fixes after 8 s, then every minute, as GPS Location sees them with its 5 s timeout.
+    fn every_minute() -> impl futures::Stream<Item = anyhow::Result<Fix>> {
+        futures::stream::unfold(0u32, |n| async move {
+            tokio::time::sleep(D::from_secs(if n == 0 { 8 } else { 60 })).await;
+            Some((anyhow::Ok(fix(5.0)), n + 1))
+        })
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn a_watch_survives_its_timeout() {
+    async fn only_the_first_fix_of_a_watch_can_time_out() {
         let got: A<M<Vec<&'static str>>> = A::default();
-        let slow = || async {
-            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-            anyhow::Ok(fix())
-        };
         let g = got.clone();
-        let task = tokio::spawn(locating(slow, std::time::Duration::from_secs(5), true, move |l| {
+        let task = tokio::spawn(following(every_minute(), D::from_secs(5), true, move |l| {
             g.lock().unwrap().push(label(&l));
             async { true }
         }));
-        tokio::time::sleep(std::time::Duration::from_secs(9)).await;
+        tokio::time::sleep(D::from_secs(9)).await;
         assert_eq!(*got.lock().unwrap(), vec!["timeout", "fix"]);
-        // Looked up again a minute later.
-        tokio::time::sleep(std::time::Duration::from_secs(70)).await;
-        assert_eq!(*got.lock().unwrap(), vec!["timeout", "fix", "timeout", "fix"]);
+        tokio::time::sleep(D::from_secs(121)).await;
+        assert_eq!(*got.lock().unwrap(), vec!["timeout", "fix", "fix", "fix"]);
         task.abort();
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_single_lookup_reports_its_timeout_and_stops() {
-        let got: A<M<Vec<&'static str>>> = A::default();
-        let slow = || async {
-            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-            anyhow::Ok(fix())
-        };
+    async fn a_watch_without_high_accuracy_gets_rounded_fixes() {
+        let got: A<M<Vec<f64>>> = A::default();
         let g = got.clone();
-        locating(slow, std::time::Duration::from_secs(5), false, move |l| {
+        let task = tokio::spawn(following(every_minute(), D::from_secs(60), false, move |l| {
+            if let Located::Fix(p) = l {
+                g.lock().unwrap().push(p.latitude);
+            }
+            async { true }
+        }));
+        tokio::time::sleep(D::from_secs(9)).await;
+        assert_eq!(*got.lock().unwrap(), vec![1.23]);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_watch_stops_when_the_script_is_gone() {
+        following(every_minute(), D::from_secs(60), true, |_| async { false }).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_single_lookup_reports_its_timeout() {
+        let got: A<M<Vec<&'static str>>> = A::default();
+        let g = got.clone();
+        let slow = async {
+            tokio::time::sleep(D::from_secs(8)).await;
+            anyhow::Ok(fix(5.0))
+        };
+        once(slow, D::from_secs(5), move |l| {
             g.lock().unwrap().push(label(&l));
             async { true }
         })
         .await;
         assert_eq!(*got.lock().unwrap(), vec!["timeout"]);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_watch_stops_when_the_script_is_gone() {
-        let calls: A<M<usize>> = A::default();
-        let c = calls.clone();
-        let quick = move || {
-            *c.lock().unwrap() += 1;
-            async { anyhow::Ok(fix()) }
-        };
-        locating(quick, std::time::Duration::from_secs(5), true, |_| async { false }).await;
-        assert_eq!(*calls.lock().unwrap(), 1);
     }
 
     use super::*;
