@@ -310,6 +310,7 @@ pub fn installed_page(state: &Rc<State>, installed: &crate::store::App) -> adw::
         website: None,
         source_code: None,
         category: String::new(),
+        requested: None,
     };
     page_for(state, app, false)
 }
@@ -338,9 +339,8 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
     let options = adw::PreferencesGroup::new();
     let settings_row = adw::ActionRow::builder().title("Settings").activatable(true).build();
     settings_row.add_suffix(&gtk::Image::from_icon_name("lithidion-go-next-symbolic"));
-    let network_row = adw::SwitchRow::builder().title("Network access").build();
     options.add(&settings_row);
-    options.add(&network_row);
+    let permissions = super::permissions::Group::new();
     let details = adw::PreferencesGroup::new();
     let changes = adw::PreferencesGroup::builder().title("Changes").build();
     let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
@@ -352,6 +352,7 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
         buttons.upcast_ref(),
         progress.upcast_ref(),
         options.upcast_ref(),
+        permissions.widget.upcast_ref(),
         description.upcast_ref(),
         details.upcast_ref(),
         changes.upcast_ref(),
@@ -435,7 +436,6 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
     };
     fill();
 
-    let quiet = Rc::new(std::cell::Cell::new(false));
     let render = {
         let (state, app, main, second, remove, progress, progress_label, bar) = (
             state.clone(),
@@ -447,22 +447,16 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
             progress_label.clone(),
             bar.clone(),
         );
-        let (options, settings_row, network_row, quiet) = (options.clone(), settings_row.clone(), network_row.clone(), quiet.clone());
+        let (options, settings_row, permissions) = (options.clone(), settings_row.clone(), permissions.clone());
         move || {
             let a = app.borrow();
             let installed = state.installed(a.uuid);
-            // Settings while it is on the connected watch; network access for any phone-side script.
+            // Settings while it is on the connected watch.
             let entry = installed.as_ref().map(|i| &i.app);
             let on_watch = installed.as_ref().is_some_and(|i| i.state == crate::store::OnWatch::Inserted);
             settings_row.set_visible(entry.is_some_and(|e| e.configurable) && on_watch && state.is_connected());
-            network_row.set_visible(entry.is_some_and(|e| e.script));
-            if network_row.is_visible() {
-                let allowed = state.pref(|p| p.network.contains(&a.uuid));
-                quiet.set(true);
-                network_row.set_active(allowed);
-                quiet.set(false);
-            }
-            options.set_visible(settings_row.is_visible() || network_row.is_visible());
+            options.set_visible(settings_row.is_visible());
+            permissions.refresh(&state, a.uuid, entry.and_then(|e| e.requested.as_ref()), a.requested.as_ref());
             let busy = state.app_progress.borrow().get(&a.uuid).cloned();
             match &busy {
                 Some(AppProgress::Downloading(f)) => {
@@ -507,7 +501,11 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
             let a = app.borrow().clone();
             match state.installed(a.uuid) {
                 Some(i) if !appstore::newer(&a.version, &i.app.version) => state.send(Command::LaunchApp(a.uuid)),
-                _ => state.send(Command::InstallApp(Box::new(a))),
+                Some(_) => state.send(Command::InstallApp(Box::new(a))),
+                None => {
+                    state.asking.borrow_mut().push(super::permissions::Asking::App(a.uuid));
+                    state.send(Command::InstallApp(Box::new(a)));
+                }
             }
         });
     }
@@ -518,14 +516,6 @@ fn page_for(state: &Rc<State>, app: StoreApp, listed: bool) -> adw::NavigationPa
     {
         let (state, app) = (state.clone(), app.clone());
         settings_row.connect_activated(move |_| state.send(Command::AppSettings(app.borrow().uuid)));
-    }
-    {
-        let (state, app) = (state.clone(), app.clone());
-        network_row.connect_active_notify(move |r| {
-            if !quiet.get() {
-                state.send(Command::AllowNetwork(app.borrow().uuid, r.is_active()));
-            }
-        });
     }
     {
         let (state, app) = (state.clone(), app.clone());

@@ -39,8 +39,10 @@ switch between them. Translations are checked for updates daily or when you ask,
 installed automatically if you prefer.
 
 **Apps**: watchfaces and apps from the Pebble and Rebble app stores, in one catalog, per watch. Apps
-with a phone side (PebbleKit JS) run it here, settings pages included; network access is off
-for each until you allow it. Installed apps are checked for updates daily in the background, or when you ask. The
+with a phone side (PebbleKit JS) run it here, settings pages included. Each app gets only what
+you allow it: the microphone, health data, your location, and network access limited to the
+addresses it names, with your home network asked for separately. Older apps that never said what
+they need are marked, so you know which ones can reach any address. Installed apps are checked for updates daily in the background, or when you ask. The
 Apps tab shows how many, marks each one, and lets you update them one by one or all at once, or
 they update automatically if you prefer; a notification says what is new or what was updated.
 

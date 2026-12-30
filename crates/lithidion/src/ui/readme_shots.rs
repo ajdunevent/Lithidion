@@ -72,6 +72,7 @@ fn app(uuid: &str, kind: AppKind, title: &str, developer: &str, version: &str, i
         added: 0,
         script,
         configurable: script,
+        requested: None,
     }
 }
 
@@ -209,6 +210,7 @@ fn snapshot() -> Vec<Event> {
                     website: None,
                     source_code: None,
                     category: String::new(),
+                    requested: None,
                 })
                 .collect(),
         ),
@@ -249,6 +251,7 @@ fn snapshot() -> Vec<Event> {
                 places: vec![crate::backend::weather::Place { name: "Portland, Oregon".into(), latitude: 45.52, longitude: -122.68 }],
             },
             network: Vec::new(),
+            permissions: Default::default(),
             screenshot_folder: None,
             auto_update_apps: false,
             notify_firmware: true,
@@ -379,4 +382,82 @@ fn screenshots() {
     row(&window, "Details").emit_by_name::<()>("activated", &[]);
     spin(2);
     shoot(&window, "health-day.png");
+}
+
+#[test]
+#[ignore]
+fn permission_screens() {
+    use crate::permissions::{Permission as P, Requested};
+    use pebble_protocol::capabilities::Capability;
+    adw::init().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    crate::net::set_runtime(rt.handle().clone());
+    let app = adw::Application::builder().application_id(crate::APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let (cmd_tx, _cmd_rx) = async_channel::unbounded();
+    let (evt_tx, evt_rx) = async_channel::unbounded();
+    let declared = Requested {
+        permissions: vec![P::Microphone, P::Health, P::Network, P::HomeNetwork],
+        domains: vec!["api.hydrate.example".into()],
+        reasons: vec![(P::Health, "To count the sips you take".into())],
+    };
+    let legacy = Requested { permissions: vec![P::Location, P::LegacyNetwork], ..Default::default() };
+    let mut events = snapshot();
+    let mut session = None;
+    for e in events.iter_mut() {
+        match e {
+            Event::Apps(list) => {
+                for w in list.iter_mut() {
+                    w.app.requested = match w.app.title.as_str() {
+                        "Hey, Hydrate" => Some(declared.clone()),
+                        "Breathe" => Some(legacy.clone()),
+                        _ => Some(Requested::default()),
+                    };
+                }
+            }
+            Event::Session(Some(s)) => session = Some(s.clone()),
+            _ => {}
+        }
+    }
+    let window = super::build_window(&app, cmd_tx, evt_rx, events);
+    window.set_default_size(390, 780);
+    window.present();
+    let stack = find::<adw::ViewStack>(window.upcast_ref(), &|_| true).unwrap();
+    let nav = || find::<adw::NavigationView>(window.upcast_ref(), &|n| n.is_mapped()).unwrap();
+    let to_group = |title: &str| {
+        let g = find::<adw::PreferencesGroup>(window.upcast_ref(), &|g| g.title() == title && g.is_mapped()).unwrap();
+        let scroller = g.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>().unwrap();
+        let top = g.compute_point(&scroller.child().unwrap(), &gtk::graphene::Point::new(0.0, 0.0)).unwrap().y() as f64;
+        scroller.vadjustment().set_value(top - 240.0);
+    };
+    for (watch, caps) in [("old", vec![]), ("new", vec![Capability::AppPermissions])] {
+        let mut s = session.clone().unwrap();
+        s.capabilities = caps;
+        evt_tx.send_blocking(Event::Session(Some(s))).unwrap();
+        for (mode, scheme) in [("light", adw::ColorScheme::ForceLight), ("dark", adw::ColorScheme::ForceDark)] {
+            adw::StyleManager::default().set_color_scheme(scheme);
+            stack.set_visible_child_name("apps");
+            spin(2);
+            let apps = find::<adw::PreferencesGroup>(window.upcast_ref(), &|g| g.title() == "Apps" && g.is_mapped()).unwrap();
+            let scroller = apps.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>().unwrap();
+            scroller.vadjustment().set_value(scroller.vadjustment().upper());
+            shoot(&window, &format!("{watch}-{mode}-apps.png"));
+            for title in ["Hey, Hydrate", "Breathe"] {
+                row(&window, title).emit_by_name::<()>("activated", &[]);
+                spin(2);
+                to_group("Permissions");
+                shoot(&window, &format!("{watch}-{mode}-{}.png", title.to_lowercase().replace([',', ' '], "")));
+                nav().pop();
+                spin(1);
+            }
+            if watch == "new" {
+                let (d, switches) = super::permissions::dialog("Hey, Hydrate", &declared, &declared.permissions);
+                switches[0].1.set_active(false);
+                d.present(Some(&window));
+                shoot(&window, &format!("{watch}-{mode}-install.png"));
+                d.force_close();
+                spin(1);
+            }
+        }
+    }
 }

@@ -51,6 +51,8 @@ pub struct State {
     pub profile: Cell<Option<crate::store::ProfileId>>,
     /// Preferences are open, and show dictation messages themselves.
     pub preferences_open: Cell<bool>,
+    /// Installs to ask about permissions once the app is in the list.
+    pub asking: RefCell<Vec<super::permissions::Asking>>,
     /// Called for every event; a listener returning `false` is dropped.
     listeners: RefCell<Vec<Listener>>,
 }
@@ -85,6 +87,7 @@ impl State {
             profiles: RefCell::default(),
             profile: Cell::new(None),
             preferences_open: Cell::new(false),
+            asking: RefCell::default(),
             listeners: RefCell::default(),
         })
     }

@@ -68,6 +68,20 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.4.0" date="2026-12-29">
+      <description>
+        <p>Lets you decide what each watch app may do.</p>
+        <ul>
+          <li>Each app's page lists what it asks for, with a switch for each: microphone, health data, location, network access, and home network access. Each says what it gives the app, with the developer's stated reason when they gave one</li>
+          <li>Network access covers only the addresses an app names, and your home network is asked for separately</li>
+          <li>Older apps that never said what they need are marked with legacy network access, which reaches any address, home network included</li>
+          <li>Installing an app shows what it asks for, each allowed unless you switch it off</li>
+          <li>The Apps tab shows each app's permissions as icons, dimmed where not allowed</li>
+          <li>The Catalog shows what an app asks for before you install it, where the store says</li>
+          <li>Apps that use the watch's microphone can be allowed it, on watches whose PebbleOS lets the phone grant it</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.6" date="2026-12-29">
       <description>
         <p>Makes location for watch apps steadier and lighter on the phone.</p>

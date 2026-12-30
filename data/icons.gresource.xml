@@ -3,6 +3,11 @@
   <gresource prefix="/net/dunevent/Lithidion/icons/scalable/actions">
     <file preprocess="xml-stripblanks" alias="lithidion-watch-symbolic.svg">icons/lithidion-watch-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="lithidion-health-symbolic.svg">icons/lithidion-health-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="lithidion-microphone-symbolic.svg">icons/lithidion-microphone-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="lithidion-location-symbolic.svg">icons/lithidion-location-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="lithidion-network-symbolic.svg">icons/lithidion-network-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="lithidion-home-network-symbolic.svg">icons/lithidion-home-network-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="lithidion-legacy-network-symbolic.svg">icons/lithidion-legacy-network-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="lithidion-notifications-symbolic.svg">icons/lithidion-notifications-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="lithidion-bluetooth-symbolic.svg">icons/lithidion-bluetooth-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="lithidion-battery-symbolic.svg">icons/lithidion-battery-symbolic.svg</file>

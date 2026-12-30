@@ -488,6 +488,7 @@ fn choose_pbw(state: &Rc<State>, parent: &gtk::Button) {
     let state = state.clone();
     chooser.open(window.as_ref(), gio::Cancellable::NONE, move |result| {
         if let Some(path) = result.ok().and_then(|f| f.path()) {
+            state.asking.borrow_mut().push(super::permissions::Asking::from_file(&state));
             state.send(Command::InstallAppFile(path));
         }
     });

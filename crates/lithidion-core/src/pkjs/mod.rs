@@ -26,6 +26,20 @@ use uuid::Uuid;
 
 pub type Db = Arc<Mutex<Store>>;
 
+/// What the user allows a running script; a change applies from its next request.
+#[derive(Default)]
+pub struct Access {
+    pub network: AtomicBool,
+    pub home_network: AtomicBool,
+    pub location: AtomicBool,
+}
+
+impl Access {
+    pub fn new(network: bool, home_network: bool, location: bool) -> Arc<Access> {
+        Arc::new(Access { network: network.into(), home_network: home_network.into(), location: location.into() })
+    }
+}
+
 /// What a script needs to run.
 pub struct Script {
     pub uuid: Uuid,
@@ -33,8 +47,8 @@ pub struct Script {
     pub code: String,
     /// Message key names and their numbers, from the app's `appinfo.json`.
     pub keys: HashMap<String, u32>,
-    /// Whether the app asks for the location.
-    pub location: bool,
+    /// What the app asks to do.
+    pub requested: crate::permissions::Requested,
     /// `Pebble.getActiveWatchInfo()`.
     pub watch: serde_json::Value,
     pub account_token: String,
@@ -88,7 +102,7 @@ pub struct Runner {
 
 impl Runner {
     /// Starts `script` on its own thread.
-    pub fn start(script: Script, db: Db, network: Arc<AtomicBool>, rt: tokio::runtime::Handle, out: UnboundedSender<Out>) -> Runner {
+    pub fn start(script: Script, db: Db, network: Arc<Access>, rt: tokio::runtime::Handle, out: UnboundedSender<Out>) -> Runner {
         let (tx, rx) = async_channel::unbounded();
         let (uuid, title) = (script.uuid, script.title.clone());
         let to_self = tx.clone();
@@ -122,7 +136,7 @@ struct Host {
     script: Script,
     names: HashMap<u32, String>,
     db: Db,
-    network: Arc<AtomicBool>,
+    network: Arc<Access>,
     asked_for_network: Cell<bool>,
     rt: tokio::runtime::Handle,
     out: UnboundedSender<Out>,
@@ -148,7 +162,7 @@ impl Drop for Host {
 fn run(
     script: Script,
     db: Db,
-    network: Arc<AtomicBool>,
+    network: Arc<Access>,
     rt: tokio::runtime::Handle,
     out: UnboundedSender<Out>,
     to_self: async_channel::Sender<In>,
@@ -443,18 +457,14 @@ impl Host {
     /// Answers at once for a synchronous request, else later through `deliver('http')`.
     fn http(self: &Rc<Self>, r: Request) -> Option<serde_json::Value> {
         let sync = r.id == 0;
-        let refused = if !self.network.load(Ordering::Relaxed) {
-            if !self.asked_for_network.replace(true) {
-                let _ = self.out.send(Out::WantsNetwork);
-            }
-            Some("network access is off for this app")
-        } else if !(r.url.starts_with("http://") || r.url.starts_with("https://")) {
-            Some("only http and https are supported")
+        let refused = if !(r.url.starts_with("http://") || r.url.starts_with("https://")) {
+            Some("only http and https are supported".to_string())
         } else {
-            None
+            url::Url::parse(&r.url).ok().and_then(|u| self.network_refusal(u.host_str().unwrap_or_default()))
         };
         if let Some(why) = refused {
             tracing::info!(app = %self.script.title, url = %r.url, why, "request refused");
+            let why = why.as_str();
             let reply = json!({ "id": r.id, "error": why });
             if sync {
                 return Some(reply);
@@ -480,11 +490,8 @@ impl Host {
             Ok(u) => u.to_string(),
             Err(why) => return Some(json!({ "error": why })),
         };
-        if !self.network.load(Ordering::Relaxed) {
-            if !self.asked_for_network.replace(true) {
-                let _ = self.out.send(Out::WantsNetwork);
-            }
-            let why = "network access is off for this app";
+        let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+        if let Some(why) = self.network_refusal(&host) {
             tracing::info!(app = %self.script.title, why, "socket refused");
             let _ = self.to_self.send_blocking(In::Socket(json!({ "id": s.id, "kind": "error", "message": why })));
             let _ = self.to_self.send_blocking(In::Socket(json!({ "id": s.id, "kind": "close", "code": 1006, "reason": "", "clean": false })));
@@ -496,12 +503,42 @@ impl Host {
         Some(json!({ "url": url }))
     }
 
+    /// Why a request to `host` is refused, if it is.
+    fn network_refusal(&self, host: &str) -> Option<String> {
+        use crate::permissions::{is_home, Permission};
+        let r = &self.script.requested;
+        let (asked, on, what) = if r.asks(Permission::LegacyNetwork) {
+            (true, self.network.network.load(Ordering::Relaxed), "network access")
+        } else if is_home(host) {
+            (r.asks(Permission::HomeNetwork), self.network.home_network.load(Ordering::Relaxed), "home network access")
+        } else if r.asks(Permission::Network) && !r.covers_domain(host) {
+            return Some(format!("the app does not ask for access to {host}"));
+        } else {
+            (r.asks(Permission::Network), self.network.network.load(Ordering::Relaxed), "network access")
+        };
+        if !asked {
+            return Some(format!("the app does not ask for {what}"));
+        }
+        if on {
+            return None;
+        }
+        if !self.asked_for_network.replace(true) {
+            let _ = self.out.send(Out::WantsNetwork);
+        }
+        Some(format!("{what} is off for this app"))
+    }
+
     fn locate(&self, id: u64, timeout_ms: u64, max_age_ms: u64, high: bool, watch: bool) {
         let tx = self.to_self.clone();
-        if !self.script.location {
-            let _ = tx.send_blocking(In::Location(
-                json!({ "id": id, "error": { "code": 1, "message": "the app does not ask for the location" } }),
-            ));
+        let refusal = if !self.script.requested.asks(crate::permissions::Permission::Location) {
+            Some("the app does not ask for the location")
+        } else if !self.network.location.load(Ordering::Relaxed) {
+            Some("location access is off for this app")
+        } else {
+            None
+        };
+        if let Some(why) = refusal {
+            let _ = tx.send_blocking(In::Location(json!({ "id": id, "error": { "code": 1, "message": why } })));
             return;
         }
         let limit = Duration::from_millis(if timeout_ms == 0 { 60_000 } else { timeout_ms });
@@ -791,6 +828,10 @@ mod tests {
         assert_ne!(t, token("Q123456789AC", app));
     }
 
+    fn legacy() -> crate::permissions::Requested {
+        crate::permissions::Requested::new(&[], 1, &[], true)
+    }
+
     fn store() -> Db {
         Arc::new(Mutex::new(Store::in_memory()))
     }
@@ -824,13 +865,13 @@ mod tests {
             title: "Test".into(),
             code: code.into(),
             keys: HashMap::from([("Temp".to_string(), 10), ("City".to_string(), 11)]),
-            location: false,
+            requested: legacy(),
             watch: json!({ "platform": "emery" }),
             account_token: String::new(),
             watch_token: String::new(),
             profile: 1,
         };
-        let runner = Runner::start(script, store(), Arc::new(AtomicBool::new(false)), rt.handle().clone(), out_tx);
+        let runner = Runner::start(script, store(), Access::new(false, false, false), rt.handle().clone(), out_tx);
         let next = |out: &mut tokio::sync::mpsc::UnboundedReceiver<Out>| {
             rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), out.recv()).await.unwrap().unwrap() })
         };
@@ -877,13 +918,13 @@ mod tests {
             title: "Timers".into(),
             code: code.into(),
             keys: HashMap::new(),
-            location: false,
+            requested: legacy(),
             watch: json!({}),
             account_token: String::new(),
             watch_token: String::new(),
             profile: 1,
         };
-        let _runner = Runner::start(script, store(), Arc::new(AtomicBool::new(true)), rt.handle().clone(), out_tx);
+        let _runner = Runner::start(script, store(), Access::new(true, false, false), rt.handle().clone(), out_tx);
         let mut next = || rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), out.recv()).await.unwrap().unwrap() });
         assert_eq!(next(), Out::Ready);
         assert_eq!(
@@ -947,13 +988,13 @@ mod tests {
             title: "Sockets".into(),
             code,
             keys: HashMap::new(),
-            location: false,
+            requested: legacy(),
             watch: json!({}),
             account_token: String::new(),
             watch_token: String::new(),
             profile: 1,
         };
-        let _runner = Runner::start(script, store(), Arc::new(AtomicBool::new(true)), rt.handle().clone(), out_tx);
+        let _runner = Runner::start(script, store(), Access::new(true, false, false), rt.handle().clone(), out_tx);
         let mut next = || rt.block_on(async { tokio::time::timeout(Duration::from_secs(10), out.recv()).await.unwrap().unwrap() });
         assert_eq!(next(), Out::Ready);
         assert_eq!(
@@ -992,14 +1033,14 @@ mod tests {
             title: pbw.1,
             code: pbw.2,
             keys: pbw.3,
-            location: false,
+            requested: legacy(),
             watch: json!({ "platform": "basalt", "model": "pebble_time_black", "language": "en_US",
                            "firmware": { "major": 4, "minor": 9, "patch": 150, "suffix": "" } }),
             account_token: "a".into(),
             watch_token: "w".into(),
             profile: 1,
         };
-        let runner = Runner::start(script, store(), Arc::new(AtomicBool::new(true)), rt.handle().clone(), out_tx);
+        let runner = Runner::start(script, store(), Access::new(true, false, false), rt.handle().clone(), out_tx);
         let mut next = |secs| rt.block_on(async { tokio::time::timeout(Duration::from_secs(secs), out.recv()).await.ok().flatten() });
         let drain = |runner: &Runner, next: &mut dyn FnMut(u64) -> Option<Out>| {
             while let Some(o) = next(3) {

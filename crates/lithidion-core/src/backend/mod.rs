@@ -106,6 +106,7 @@ pub enum Command {
     AppSettingsClosed(uuid::Uuid, String),
     /// Lets the app's script use the network, or stops it.
     AllowNetwork(uuid::Uuid, bool),
+    SetPermission(uuid::Uuid, crate::permissions::Permission, bool),
     /// The active watch's apps in this order; the ones not listed follow.
     ReorderApps(Vec<uuid::Uuid>),
     SetNotificationsEnabled(bool),
@@ -469,7 +470,7 @@ enum Control {
     /// Asks the app's script for its settings page, opening the app first if need be.
     AppSettings(uuid::Uuid),
     AppSettingsClosed(uuid::Uuid, String),
-    Network(uuid::Uuid, bool),
+    Permission(uuid::Uuid, crate::permissions::Permission, bool),
     /// A notification for the watch's notification database.
     Notify {
         key: uuid::Uuid,
@@ -745,6 +746,19 @@ impl Backend {
 
     fn active_id(&self) -> Option<WatchId> {
         settings::active_watch(&self.db()).ok().flatten()
+    }
+
+    fn set_permission(&mut self, uuid: uuid::Uuid, p: crate::permissions::Permission, allowed: bool) {
+        let profile = self.db().profile().unwrap_or(0);
+        if let Err(e) = crate::settings::set_allowed(&self.db(), profile, uuid, p, allowed) {
+            tracing::warn!(error = %e, "permission not saved");
+        }
+        self.control(Control::Permission(uuid, p, allowed));
+        if p.on_watch() {
+            self.control(Control::SyncApps(None));
+        }
+        // The app list shows it.
+        self.send_apps();
     }
 
     fn send_apps(&mut self) {
@@ -1099,9 +1113,9 @@ impl Backend {
                 return;
             }
             for uuid in unread {
-                let found = pbw::Pbw::open(&pbw::path(uuid)).map(|b| (b.has_script(), b.info.can("configurable")));
-                let (script, configurable) = found.unwrap_or((false, false));
-                let _ = apps::lock(&db).set_app_script(uuid, script, configurable);
+                let found = pbw::Pbw::open(&pbw::path(uuid)).map(|b| (b.has_script(), b.info.can("configurable"), b.requested()));
+                let (script, configurable, requested) = found.unwrap_or_default();
+                let _ = apps::lock(&db).set_app_script(uuid, script, configurable, &requested);
             }
             let _ = internal.send(Internal::AppsChanged);
         });
@@ -1208,6 +1222,7 @@ impl Backend {
         let changes_settings = matches!(
             cmd,
             Command::AllowNetwork(..)
+                | Command::SetPermission(..)
                 | Command::SetCalendars(_)
                 | Command::SetWeather(_)
                 | Command::SwitchProfile(_)
@@ -1337,15 +1352,8 @@ impl Backend {
                 self.control(Control::AppSettings(uuid));
             }
             Command::AppSettingsClosed(uuid, response) => self.control(Control::AppSettingsClosed(uuid, response)),
-            Command::AllowNetwork(uuid, allowed) => {
-                let profile = self.db().profile().unwrap_or(0);
-                if let Err(e) = crate::settings::set_network_allowed(&self.db(), profile, uuid, allowed) {
-                    tracing::warn!(error = %e, "network access not saved");
-                }
-                self.control(Control::Network(uuid, allowed));
-                // The app list shows it.
-                self.send_apps();
-            }
+            Command::AllowNetwork(uuid, allowed) => self.set_permission(uuid, crate::permissions::Permission::Network, allowed),
+            Command::SetPermission(uuid, p, allowed) => self.set_permission(uuid, p, allowed),
             Command::SetNotificationsEnabled(on) => {
                 let _ = self.db().set_setting(NOTIFICATIONS_ENABLED, if on { "1" } else { "0" });
                 self.emit(Event::NotificationsEnabled(on));
@@ -2217,9 +2225,10 @@ async fn connect_and_run(
         }
         _ => None,
     };
+    let watch_permissions = session_info.capabilities.contains(&Capability::AppPermissions);
     if let Some((id, p)) = app_target {
         let takeover = unfaithful || !apps::lock(&ctx.store).databases_cleared(id).unwrap_or(false);
-        app_sync = Some(start_sync(ctx, &protocol, id, p, takeover));
+        app_sync = Some(start_sync(ctx, &protocol, id, p, takeover, watch_permissions));
     }
     let (language_ops, language_rx) = mpsc::unbounded_channel();
     let _languages = app_target.map(|(id, _)| {
@@ -2330,7 +2339,7 @@ async fn connect_and_run(
                 }
                 if std::mem::take(&mut sync_again) {
                     if let Some((id, p)) = app_target {
-                        app_sync = Some(start_sync(ctx, &protocol, id, p, false));
+                        app_sync = Some(start_sync(ctx, &protocol, id, p, false, watch_permissions));
                     }
                 }
             }
@@ -2601,7 +2610,7 @@ async fn connect_and_run(
                     }
                     match (app_sync.is_some(), app_target) {
                         (true, _) => sync_again = true,
-                        (false, Some((id, p))) => app_sync = Some(start_sync(ctx, &protocol, id, p, false)),
+                        (false, Some((id, p))) => app_sync = Some(start_sync(ctx, &protocol, id, p, false, watch_permissions)),
                         (false, None) => {}
                     }
                 }
@@ -2633,9 +2642,9 @@ async fn connect_and_run(
                         c.runner.send(pkjs::In::SettingsClosed(response));
                     }
                 }
-                Some(Control::Network(uuid, allowed)) => {
+                Some(Control::Permission(uuid, p, allowed)) => {
                     if let Some(c) = script.as_ref().filter(|c| c.runner.uuid == uuid) {
-                        c.set_network(allowed);
+                        c.set(p, allowed);
                     }
                 }
                 Some(Control::Notify { key, value }) => {
@@ -2812,11 +2821,12 @@ fn start_sync(
     watch: WatchId,
     platform: AppPlatform,
     takeover: bool,
+    permissions: bool,
 ) -> Task<Result<apps::Synced>> {
     let (protocol, db, working) = (protocol.clone(), ctx.store.clone(), Working::new(&ctx.work));
     Task(tokio::spawn(async move {
         let _working = working;
-        apps::sync(&protocol, &db, watch, platform, takeover).await
+        apps::sync(&protocol, &db, watch, platform, takeover, permissions).await
     }))
 }
 

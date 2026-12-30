@@ -29,6 +29,15 @@ pub struct AppInfo {
     /// What the app asks for: "configurable", "location", …
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// Permissions, from manifest version 2 on: names, or objects with a name.
+    #[serde(default)]
+    pub uses_permissions: Vec<serde_json::Value>,
+    #[serde(default = "first_manifest")]
+    pub manifest_version: u32,
+}
+
+fn first_manifest() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -139,6 +148,11 @@ impl Pbw {
         Ok(Some(String::from_utf8(bytes).context("the app's script is not UTF-8")?))
     }
 
+    pub fn requested(&self) -> crate::permissions::Requested {
+        let i = &self.info;
+        crate::permissions::Requested::new(&i.uses_permissions, i.manifest_version, &i.capabilities, self.has_script())
+    }
+
     pub fn has_script(&self) -> bool {
         open_zip(&self.path).is_ok_and(|z| z.index_for_name(SCRIPT).is_some())
     }
@@ -166,6 +180,7 @@ impl Pbw {
             app_version: version_bytes(&self.info.version_label),
             sdk_version: header.sdk_version,
             name: self.info.title().to_string(),
+            permissions: None,
         })
     }
 

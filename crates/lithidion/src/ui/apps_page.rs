@@ -243,6 +243,9 @@ impl AppsPage {
             .subtitle(glib::markup_escape_text(&subtitle))
             .activatable(true)
             .build();
+        if let Some(r) = &a.requested {
+            super::permissions::add_badges(&row, state, a.uuid, r);
+        }
         let icon = if a.kind == AppKind::Watchface { "lithidion-watch-symbolic" } else { "lithidion-grid-symbolic" };
         let thumb = images::thumbnail(a.image.as_deref(), 64, icon);
         if update.is_some() {

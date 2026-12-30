@@ -4,7 +4,7 @@ mod ui;
 
 #[cfg(test)]
 use lithidion_core::pkjs;
-use lithidion_core::{appstore, backend, host, net, settings, store, units, APP_ID};
+use lithidion_core::{appstore, backend, host, net, permissions, settings, store, units, APP_ID};
 
 use adw::prelude::*;
 use std::cell::{Cell, RefCell};

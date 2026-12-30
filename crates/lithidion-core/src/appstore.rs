@@ -109,6 +109,9 @@ pub struct StoreApp {
     pub website: Option<String>,
     pub source_code: Option<String>,
     pub category: String,
+    /// What it asks to do, when the catalog says; only the Core store does.
+    #[serde(default)]
+    pub requested: Option<crate::permissions::Requested>,
 }
 
 impl StoreApp {
@@ -210,7 +213,18 @@ fn parse_app(source: Source, v: &Value, platform: AppPlatform) -> Option<StoreAp
         website: nonempty(&text(v, "website")),
         source_code: nonempty(&text(v, "source")),
         category: text(v, "category"),
+        requested: listed_permissions(v),
     })
+}
+
+/// A listing's permissions. An older app's script, and so its network access, is only known from
+/// its bundle, so only declared ones are taken.
+fn listed_permissions(v: &Value) -> Option<crate::permissions::Requested> {
+    let version = v.get("manifest_version").and_then(Value::as_u64).filter(|m| *m >= 2)? as u32;
+    let uses = v.get("uses_permissions").and_then(Value::as_array).cloned().unwrap_or_default();
+    let caps: Vec<String> =
+        v.get("capabilities").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.as_str().map(str::to_string)).collect();
+    Some(crate::permissions::Requested::new(&uses, version, &caps, true))
 }
 
 /// Compares "1.10" and "1.9" as versions, numbers part by part.

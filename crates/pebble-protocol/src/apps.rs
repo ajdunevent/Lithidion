@@ -49,6 +49,8 @@ pub struct AppMetadata {
     pub app_version: (u8, u8),
     pub sdk_version: (u8, u8),
     pub name: String,
+    /// The app's permission bits, for firmware that advertises app permissions.
+    pub permissions: Option<u32>,
 }
 
 impl AppMetadata {
@@ -70,6 +72,9 @@ impl AppMetadata {
         }
         name[..end].copy_from_slice(&self.name.as_bytes()[..end]);
         out.extend_from_slice(&name);
+        if let Some(bits) = self.permissions {
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
         out
     }
 }
@@ -199,6 +204,7 @@ mod tests {
             app_version: (2, 3),
             sdk_version: (5, 110),
             name: "é".repeat(60),
+            permissions: None,
         };
         let b = m.encode();
         assert_eq!(b.len(), AppMetadata::LEN);
@@ -206,6 +212,10 @@ mod tests {
         // 47 two-byte characters fit before the terminator.
         assert_eq!(b[30 + 94], 0);
         assert_eq!(String::from_utf8(b[30..30 + 94].to_vec()).unwrap(), "é".repeat(47));
+        // The extended record adds the permission bits, little-endian.
+        let b = AppMetadata { permissions: Some(5), ..m }.encode();
+        assert_eq!(b.len(), AppMetadata::LEN + 4);
+        assert_eq!(&b[AppMetadata::LEN..], &[5, 0, 0, 0]);
     }
 
     #[test]

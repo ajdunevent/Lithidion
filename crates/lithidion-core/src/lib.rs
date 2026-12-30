@@ -2,6 +2,7 @@ pub mod appstore;
 pub mod backend;
 pub mod host;
 pub mod net;
+pub mod permissions;
 pub mod pkjs;
 pub mod service;
 pub mod settings;

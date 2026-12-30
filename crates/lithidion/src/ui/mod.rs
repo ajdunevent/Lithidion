@@ -12,6 +12,7 @@ mod images;
 mod languages;
 mod locale;
 mod notifications_page;
+mod permissions;
 mod phone_data;
 mod preferences;
 mod profiles;
@@ -345,6 +346,7 @@ pub fn build_window(
         glib::spawn_future_local(async move {
             while let Ok(e) = events.recv().await {
                 state.apply(&e);
+                permissions::after_event(&state, &window, &e);
                 match &e {
                     Event::Outdated => root.set_visible_child_name("outdated"),
                     Event::Toast(t) => toasts.add_toast(adw::Toast::new(&glib::markup_escape_text(t))),

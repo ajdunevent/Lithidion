@@ -3,12 +3,13 @@
 
 use super::apps::{lock, Db};
 use super::pbw::Pbw;
-use crate::pkjs::{In, Out, Runner, Script};
+use crate::permissions::Permission;
+use crate::pkjs::{Access, In, Out, Runner, Script};
 use crate::store::ProfileId;
 use pebble_protocol::appmessage::{self, Message};
 use pebble_protocol::endpoint;
 use pebble_protocol::system::WatchVersion;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -35,7 +36,7 @@ pub fn watch_info(version: &WatchVersion, model: Option<i32>, platform: Option<&
 pub struct Companion {
     pub runner: Runner,
     pub out: UnboundedReceiver<Out>,
-    pub network: Arc<AtomicBool>,
+    pub access: Arc<Access>,
     /// Set when the settings page was asked for; the script's next page opens then.
     pub settings_asked: Option<tokio::time::Instant>,
 }
@@ -51,30 +52,37 @@ pub fn start(db: &Db, app: Uuid, profile: ProfileId, watch: &serde_json::Value, 
             return None;
         }
     };
-    let (allowed, seed) = {
+    let (access, seed) = {
         let s = lock(db);
-        (crate::settings::network_allowed(&s, profile, app), crate::settings::account_seed(&s, profile).unwrap_or_default())
+        let on = |p| crate::settings::allowed(&s, profile, app, p);
+        let access = Access::new(on(Permission::Network), on(Permission::HomeNetwork), on(Permission::Location));
+        (access, crate::settings::account_seed(&s, profile).unwrap_or_default())
     };
-    let network = Arc::new(AtomicBool::new(allowed));
     let script = Script {
         uuid: app,
         title: pbw.info.title().to_string(),
         code,
         keys: pbw.info.app_keys.clone(),
-        location: pbw.info.can("location"),
+        requested: pbw.requested(),
         watch: watch.clone(),
         account_token: crate::pkjs::token(&seed, app),
         watch_token: crate::pkjs::token(serial, app),
         profile,
     };
     let (tx, out) = tokio::sync::mpsc::unbounded_channel();
-    let runner = Runner::start(script, db.clone(), network.clone(), tokio::runtime::Handle::current(), tx);
-    Some(Companion { runner, out, network, settings_asked: None })
+    let runner = Runner::start(script, db.clone(), access.clone(), tokio::runtime::Handle::current(), tx);
+    Some(Companion { runner, out, access, settings_asked: None })
 }
 
 impl Companion {
-    pub fn set_network(&self, allowed: bool) {
-        self.network.store(allowed, Ordering::Relaxed);
+    pub fn set(&self, p: Permission, allowed: bool) {
+        let flag = match p {
+            Permission::Network | Permission::LegacyNetwork => &self.access.network,
+            Permission::HomeNetwork => &self.access.home_network,
+            Permission::Location => &self.access.location,
+            Permission::Microphone | Permission::Health => return,
+        };
+        flag.store(allowed, Ordering::Relaxed);
     }
 
     /// Sends a message from the script and tells it how the watch answered.

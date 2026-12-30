@@ -2,6 +2,7 @@
 
 use crate::appstore::Source;
 use crate::backend::weather::{Place, Provider};
+use crate::permissions::Permission;
 use crate::store::{ProfileId, Store, WatchId};
 use anyhow::Result;
 
@@ -58,6 +59,8 @@ pub struct View {
     pub weather: WeatherSettings,
     /// Apps allowed the network.
     pub network: Vec<uuid::Uuid>,
+    /// Other permissions the user set, by app; the rest have their defaults.
+    pub permissions: std::collections::HashMap<uuid::Uuid, Vec<(Permission, bool)>>,
     /// Where the last screenshot was saved, to start the next save there.
     pub screenshot_folder: Option<std::path::PathBuf>,
 }
@@ -90,6 +93,30 @@ pub fn view(store: &Store) -> View {
         calendars: calendars(store),
         weather: weather(store),
         network,
+        permissions: set_permissions(store, profile),
+    }
+}
+
+fn set_permissions(store: &Store, profile: ProfileId) -> std::collections::HashMap<uuid::Uuid, Vec<(Permission, bool)>> {
+    let mut out: std::collections::HashMap<uuid::Uuid, Vec<(Permission, bool)>> = Default::default();
+    for key in store.setting_keys("perm:").unwrap_or_default() {
+        let Some(rest) = key.strip_prefix("perm:") else { continue };
+        let (rest, p) = rest.split_once(":p").map(|(a, p)| (a, p.parse().ok())).unwrap_or((rest, Some(0)));
+        let Some((name, app)) = rest.split_once(':') else { continue };
+        let (Some(perm), Ok(app), true) = (Permission::ALL.into_iter().find(|x| x.key() == name), app.parse(), p == Some(profile)) else {
+            continue;
+        };
+        out.entry(app).or_default().push((perm, allowed(store, profile, app, perm)));
+    }
+    out
+}
+
+impl View {
+    pub fn allowed(&self, app: uuid::Uuid, p: Permission) -> bool {
+        if matches!(p, Permission::Network | Permission::LegacyNetwork) {
+            return self.network.contains(&app);
+        }
+        self.permissions.get(&app).and_then(|v| v.iter().find(|(x, _)| *x == p)).map(|(_, on)| *on).unwrap_or(p.default_allowed())
     }
 }
 
@@ -513,6 +540,25 @@ pub fn set_watch_clock(store: &Store, watch: WatchId, clock: Clock) -> Result<()
         Clock::TwentyFour => "24",
     };
     store.set_setting(&format!("watch_clock:{watch}"), value)
+}
+
+/// Whether `app` may do `p`, as the user set it or by default.
+pub fn allowed(store: &Store, profile: ProfileId, app: uuid::Uuid, p: Permission) -> bool {
+    if matches!(p, Permission::Network | Permission::LegacyNetwork) {
+        return network_allowed(store, profile, app);
+    }
+    let key = profile_key(&format!("perm:{}:{app}", p.key()), profile);
+    match store.setting(&key).ok().flatten().as_deref() {
+        Some(v) => v == "1",
+        None => p.default_allowed(),
+    }
+}
+
+pub fn set_allowed(store: &Store, profile: ProfileId, app: uuid::Uuid, p: Permission, on: bool) -> Result<()> {
+    if matches!(p, Permission::Network | Permission::LegacyNetwork) {
+        return set_network_allowed(store, profile, app, on);
+    }
+    store.set_setting(&profile_key(&format!("perm:{}:{app}", p.key()), profile), if on { "1" } else { "0" })
 }
 
 /// Whether an app's script may use the network; off until allowed.

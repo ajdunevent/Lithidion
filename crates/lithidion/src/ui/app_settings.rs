@@ -152,7 +152,7 @@ mod tests {
                 title: "T".into(),
                 code: "Pebble.addEventListener('ready', function () { console.log('hi'); });".into(),
                 keys: Default::default(),
-                location: false,
+                requested: Default::default(),
                 watch: serde_json::json!({}),
                 account_token: String::new(),
                 watch_token: String::new(),
@@ -197,7 +197,7 @@ mod tests {
             title,
             code,
             keys,
-            location: false,
+            requested: Default::default(),
             watch: serde_json::json!({ "platform": "basalt", "model": "pebble_time_black", "language": "en_US",
                                        "firmware": { "major": 4, "minor": 9, "patch": 150, "suffix": "" } }),
             account_token: "a".into(),
@@ -205,7 +205,7 @@ mod tests {
             profile: 1,
         };
         let db = std::sync::Arc::new(std::sync::Mutex::new(crate::store::Store::in_memory()));
-        let runner = Runner::start(script, db, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), rt.handle().clone(), tx);
+        let runner = Runner::start(script, db, crate::pkjs::Access::new(false, false, false), rt.handle().clone(), tx);
         let ctx = glib::MainContext::default();
         let wait_for = |out: &mut tokio::sync::mpsc::UnboundedReceiver<Out>, want: &dyn Fn(&Out) -> bool, runner: &Runner| -> Out {
             let end = Instant::now() + Duration::from_secs(15);

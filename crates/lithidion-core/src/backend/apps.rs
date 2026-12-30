@@ -53,6 +53,7 @@ fn adopt(db: &Db, temp: &Path, store: Option<&StoreApp>) -> Result<App> {
         added: now(),
         script: bundle.has_script(),
         configurable: info.can("configurable"),
+        requested: Some(bundle.requested()),
     };
     std::fs::rename(temp, pbw::path(app.uuid)).context("the app could not be saved")?;
     let store = lock(db);
@@ -167,7 +168,24 @@ pub struct Synced {
 
 /// Brings the watch's app database in line with Lithidion's list. A watch last filled by
 /// another phone (`takeover`) has its databases cleared first, as the official app does.
-pub async fn sync(protocol: &Protocol, db: &Db, watch: WatchId, platform: AppPlatform, takeover: bool) -> Result<Synced> {
+/// The permission bits `app` should have on the watch, and the key they are recorded under once sent.
+fn permission_bits(store: &crate::store::Store, watch: WatchId, app: &App) -> (u32, String) {
+    let profile = store.profile().unwrap_or(0);
+    let requested = app.requested.clone().unwrap_or_default();
+    let bits = crate::permissions::watch_bits(&requested, |p| crate::settings::allowed(store, profile, app.uuid, p));
+    (bits, format!("perm_bits:{watch}:{}", app.uuid))
+}
+
+/// `permissions` is whether the watch takes app records with permission bits; apps whose bits
+/// changed since they were sent are sent again.
+pub async fn sync(
+    protocol: &Protocol,
+    db: &Db,
+    watch: WatchId,
+    platform: AppPlatform,
+    takeover: bool,
+    permissions: bool,
+) -> Result<Synced> {
     let mut out = Synced::default();
     if takeover {
         tracing::info!("clearing the watch's databases");
@@ -183,6 +201,15 @@ pub async fn sync(protocol: &Protocol, db: &Db, watch: WatchId, platform: AppPla
         store.forget_sent_items(watch)?;
         store.set_databases_cleared(watch, true)?;
         out.changed = true;
+    }
+    if permissions {
+        let store = lock(db);
+        for item in store.watch_apps(watch)?.iter().filter(|i| i.state == OnWatch::Inserted) {
+            let (bits, key) = permission_bits(&store, watch, &item.app);
+            if store.setting(&key)?.unwrap_or_else(|| "0".into()) != bits.to_string() {
+                store.set_on_watch(watch, item.app.uuid, OnWatch::ToInsert)?;
+            }
+        }
     }
     let list = lock(db).watch_apps(watch)?;
     let mut order_changed = takeover;
@@ -206,7 +233,12 @@ pub async fn sync(protocol: &Protocol, db: &Db, watch: WatchId, platform: AppPla
                 let path = pbw::path(uuid);
                 let meta = tokio::task::spawn_blocking(move || Pbw::open(&path)?.metadata(platform)).await?;
                 let meta = match meta {
-                    Ok(m) => m,
+                    Ok(mut m) => {
+                        if permissions {
+                            m.permissions = Some(permission_bits(&lock(db), watch, &item.app).0);
+                        }
+                        m
+                    }
                     Err(e) => {
                         out.failed.push((uuid, item.app.title.clone(), format!("{e:#}")));
                         continue;
@@ -214,7 +246,12 @@ pub async fn sync(protocol: &Protocol, db: &Db, watch: WatchId, platform: AppPla
                 };
                 match blob(protocol, |t| blobdb::insert(t, Database::Apps, uuid.as_bytes(), &meta.encode())).await? {
                     Status::Success => {
-                        lock(db).set_on_watch(watch, uuid, OnWatch::Inserted)?;
+                        let store = lock(db);
+                        store.set_on_watch(watch, uuid, OnWatch::Inserted)?;
+                        if let Some(bits) = meta.permissions {
+                            store.set_setting(&permission_bits(&store, watch, &item.app).1, &bits.to_string())?;
+                        }
+                        drop(store);
                         out.changed = true;
                         order_changed = true;
                     }
@@ -426,6 +463,7 @@ mod tests {
                 added: 0,
                 script: false,
                 configurable: false,
+                requested: None,
             })
             .unwrap();
             s.add_to_watch(w, uuid).unwrap();
@@ -434,7 +472,7 @@ mod tests {
         let (protocol, out, tx) = Protocol::loopback();
         let fake = fake_watch(out, tx.clone());
 
-        let synced = sync(&protocol, &db, watch, AppPlatform::Emery, true).await.unwrap();
+        let synced = sync(&protocol, &db, watch, AppPlatform::Emery, true, false).await.unwrap();
         assert!(synced.changed && synced.failed.is_empty(), "{:?}", synced.failed);
         assert!(lock(&db).databases_cleared(watch).unwrap());
         assert_eq!(lock(&db).watch_apps(watch).unwrap()[0].state, OnWatch::Inserted);
@@ -442,8 +480,21 @@ mod tests {
         let request = FetchRequest { uuid, app_id: 7 };
         send_app(&protocol, &db, watch, AppPlatform::Emery, request, |_| {}).await.unwrap();
 
+        // A watch that takes permissions gets the extended record once, and again when they change.
+        {
+            use crate::permissions::{Permission, Requested};
+            let s = lock(&db);
+            let mut app = s.watch_apps(watch).unwrap()[0].app.clone();
+            app.requested = Some(Requested { permissions: vec![Permission::Microphone, Permission::Health], ..Default::default() });
+            s.save_app(&app).unwrap();
+        }
+        sync(&protocol, &db, watch, AppPlatform::Emery, false, true).await.unwrap();
+        sync(&protocol, &db, watch, AppPlatform::Emery, false, true).await.unwrap();
+        crate::settings::set_allowed(&lock(&db), 0, uuid, crate::permissions::Permission::Microphone, true).unwrap();
+        sync(&protocol, &db, watch, AppPlatform::Emery, false, true).await.unwrap();
+
         lock(&db).set_on_watch(watch, uuid, OnWatch::ToDelete).unwrap();
-        sync(&protocol, &db, watch, AppPlatform::Emery, false).await.unwrap();
+        sync(&protocol, &db, watch, AppPlatform::Emery, false, false).await.unwrap();
         assert!(lock(&db).watch_apps(watch).unwrap().is_empty());
         assert!(!pbw::path(uuid).exists(), "the unused bundle is deleted");
 
@@ -462,6 +513,10 @@ mod tests {
                 "init 0x84 id 7",
                 "commit 2500",
                 "install",
+                "insert 2 130",
+                "order 1",
+                "insert 2 130",
+                "order 1",
                 "delete 2",
             ]
             .map(String::from),

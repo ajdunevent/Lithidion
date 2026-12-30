@@ -196,6 +196,11 @@ CREATE TABLE watch_prefs (
     PRIMARY KEY (watch_id, key)
 );
 ",
+    "
+-- What the app asks to do, as JSON; NULL until the app's bundle has been read for it.
+ALTER TABLE apps ADD COLUMN permissions TEXT;
+UPDATE apps SET script = NULL;
+",
 ];
 
 /// How one app's notifications reach the watch.
@@ -332,6 +337,9 @@ pub struct App {
     pub script: bool,
     /// Its script offers a settings page.
     pub configurable: bool,
+    /// What it asks to do, once its bundle has been read.
+    #[serde(default)]
+    pub requested: Option<crate::permissions::Requested>,
 }
 
 /// An app on one watch, in the watch's order.
@@ -917,10 +925,11 @@ impl Store {
     pub fn save_app(&self, a: &App) -> Result<()> {
         let (source, store_id) = a.store.clone().unzip();
         self.conn.execute(
-            "INSERT INTO apps (uuid, kind, title, developer, version, hidden, store_source, store_id, image, added, script, configurable)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "INSERT INTO apps (uuid, kind, title, developer, version, hidden, store_source, store_id, image, added, script, configurable, permissions)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(uuid) DO UPDATE SET kind = excluded.kind, title = excluded.title, developer = excluded.developer,
                 version = excluded.version, hidden = excluded.hidden, script = excluded.script, configurable = excluded.configurable,
+                permissions = excluded.permissions,
                 store_source = COALESCE(excluded.store_source, store_source), store_id = COALESCE(excluded.store_id, store_id),
                 image = COALESCE(excluded.image, image)",
             params![
@@ -935,7 +944,8 @@ impl Store {
                 a.image,
                 a.added,
                 a.script as i64,
-                a.configurable as i64
+                a.configurable as i64,
+                a.requested.as_ref().and_then(|r| serde_json::to_string(r).ok())
             ],
         )?;
         Ok(())
@@ -958,6 +968,7 @@ impl Store {
             added: r.get(at + 9)?,
             script: r.get::<_, Option<i64>>(at + 10)?.unwrap_or(0) != 0,
             configurable: r.get::<_, i64>(at + 11)? != 0,
+            requested: r.get::<_, Option<String>>(at + 12)?.and_then(|j| serde_json::from_str(&j).ok()),
         })
     }
 
@@ -966,7 +977,8 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT uuid, kind, title, developer, version, hidden, store_source, store_id, image, added, script, configurable
+                "SELECT uuid, kind, title, developer, version, hidden, store_source, store_id, image, added, script, configurable,
+                        permissions
                  FROM apps WHERE uuid = ?1",
                 [uuid.to_string()],
                 |r| Self::app_from_row(r, 0),
@@ -978,11 +990,11 @@ impl Store {
     pub fn watch_apps(&self, watch: WatchId) -> Result<Vec<WatchApp>> {
         let mut stmt = self.conn.prepare(
             "SELECT a.uuid, a.kind, a.title, a.developer, a.version, a.hidden, a.store_source, a.store_id, a.image, a.added,
-                    a.script, a.configurable, w.position, w.state
+                    a.script, a.configurable, a.permissions, w.position, w.state
              FROM watch_apps w JOIN apps a ON a.uuid = w.uuid WHERE w.watch_id = ?1 ORDER BY w.position",
         )?;
         let rows = stmt.query_map([watch], |r| {
-            Ok(WatchApp { app: Self::app_from_row(r, 0)?, position: r.get(12)?, state: OnWatch::from_i64(r.get(13)?) })
+            Ok(WatchApp { app: Self::app_from_row(r, 0)?, position: r.get(13)?, state: OnWatch::from_i64(r.get(14)?) })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -1055,6 +1067,8 @@ impl Store {
             "DELETE FROM settings WHERE key = ?1 OR key LIKE ?2",
             params![format!("network:{uuid}"), format!("network:{uuid}:p%")],
         )?;
+        self.conn
+            .execute("DELETE FROM settings WHERE key LIKE ?1 OR key LIKE ?2", [format!("perm:%:{uuid}%"), format!("perm_bits:%:{uuid}")])?;
         Ok(true)
     }
 
@@ -1069,10 +1083,16 @@ impl Store {
         Ok(rows.filter_map(|r| r.ok()?.parse().ok()).collect())
     }
 
-    pub fn set_app_script(&self, uuid: uuid::Uuid, script: bool, configurable: bool) -> Result<()> {
+    pub fn set_app_script(
+        &self,
+        uuid: uuid::Uuid,
+        script: bool,
+        configurable: bool,
+        requested: &crate::permissions::Requested,
+    ) -> Result<()> {
         self.conn.execute(
-            "UPDATE apps SET script = ?2, configurable = ?3 WHERE uuid = ?1",
-            params![uuid.to_string(), script as i64, configurable as i64],
+            "UPDATE apps SET script = ?2, configurable = ?3, permissions = ?4 WHERE uuid = ?1",
+            params![uuid.to_string(), script as i64, configurable as i64, serde_json::to_string(requested).ok()],
         )?;
         Ok(())
     }
@@ -1246,6 +1266,7 @@ mod tests {
             added: 0,
             script: false,
             configurable: false,
+            requested: None,
         }
     }
 
