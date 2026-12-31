@@ -68,6 +68,14 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.4.1" date="2026-12-30">
+      <description>
+        <p>Leaves no stray location sessions behind.</p>
+        <ul>
+          <li>A location session the phone creates after Lithidion stopped waiting for it is closed as soon as it arrives</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-29">
       <description>
         <p>Lets you decide what each watch app may do.</p>

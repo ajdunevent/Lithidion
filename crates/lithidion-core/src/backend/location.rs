@@ -31,6 +31,8 @@ const FOLLOW_EVERY: u32 = 60;
 const CITY_ACCURACY: f64 = 1000.0;
 /// A failure is given again for this long instead of asking the portal.
 const BACKOFF: Duration = Duration::from_secs(30);
+/// How long a session that arrives late is still waited for, to close it.
+const LATE: Duration = Duration::from_secs(600);
 /// A city lookup with nothing by then asks for an exact fix.
 const FALLBACK: Duration = Duration::from_secs(15);
 
@@ -64,8 +66,8 @@ pub trait Portal: Send + Sync + 'static {
 }
 
 /// One session from creation to close, or until `stop`, which gives `None`.
-async fn session<P: Portal>(portal: &P, exact: bool, stop: impl Future<Output = ()>) -> Result<Option<Fix>> {
-    let session = bounded(CALL, portal.create(exact, 0)).await?;
+async fn session<P: Portal>(portal: &Arc<P>, exact: bool, stop: impl Future<Output = ()>) -> Result<Option<Fix>> {
+    let session = create(portal, exact, 0).await?;
     let id = P::id(&session);
     let lookup = async {
         let mut updates = bounded(CALL, portal.updates(&session)).await?;
@@ -93,13 +95,32 @@ async fn session<P: Portal>(portal: &P, exact: bool, stop: impl Future<Output = 
     result
 }
 
+/// A new session, given up on after `CALL`. The portal can still make it after that, so the
+/// creation carries on and closes whatever arrives late.
+async fn create<P: Portal>(portal: &Arc<P>, exact: bool, every: u32) -> Result<P::Session> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let p = portal.clone();
+    tokio::spawn(async move {
+        let Ok(made) = tokio::time::timeout(LATE, p.create(exact, every)).await else { return };
+        if let Err(Ok(late)) = tx.send(made) {
+            tracing::info!("closing a location session that arrived after its lookup gave up");
+            let _ = tokio::time::timeout(LATE, p.close(late)).await;
+        }
+    });
+    match tokio::time::timeout(CALL, rx).await {
+        Ok(Ok(made)) => made,
+        Ok(Err(_)) => Err(anyhow!("the location lookup stopped")),
+        Err(_) => Err(anyhow!("the location portal did not answer")),
+    }
+}
+
 async fn bounded<T>(limit: Duration, call: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(limit, call).await.map_err(|_| anyhow!("the location portal did not answer"))?
 }
 
 /// An exact session for followers, open until `stop`, giving each fix to `found`.
-async fn follow_session<P: Portal>(portal: &P, stop: impl Future<Output = ()>, found: impl Fn(Fix)) -> Result<()> {
-    let session = bounded(CALL, portal.create(true, FOLLOW_EVERY)).await?;
+async fn follow_session<P: Portal>(portal: &Arc<P>, stop: impl Future<Output = ()>, found: impl Fn(Fix)) -> Result<()> {
+    let session = create(portal, true, FOLLOW_EVERY).await?;
     let id = P::id(&session);
     let run = async {
         let mut updates = bounded(CALL, portal.updates(&session)).await?;
@@ -330,7 +351,7 @@ fn start_following<P: Portal>(portal: &Arc<P>, state: &Arc<Mutex<State>>, s: &mu
                     s.fixes.insert(true, (Instant::now(), fix.clone()));
                     let _ = updates.send(Ok(fix));
                 };
-                let result = follow_session(portal.as_ref(), stopped.clone(), found).await;
+                let result = follow_session(&portal, stopped.clone(), found).await;
                 if stopped.peek().is_some() {
                     break;
                 }
@@ -371,7 +392,7 @@ fn begin<P: Portal>(portal: &Arc<P>, state: &Arc<Mutex<State>>, s: &mut State, e
                 _ = tokio::time::sleep(FALLBACK) => {}
             }
         };
-        let found = session(portal.as_ref(), exact, stop).await;
+        let found = session(&portal, exact, stop).await;
         let _ = closed_tx.send(());
         let result = match found {
             Ok(Some(fix)) => Ok(fix),
@@ -483,6 +504,8 @@ mod tests {
         Answer,
         FailStart,
         Silent,
+        /// Sessions are made 20 s after they are asked for.
+        SlowCreate,
         /// The portal never answers the start.
         Hang,
         /// Answers a moment later, first for another session.
@@ -526,6 +549,9 @@ mod tests {
 
         async fn create(&self, exact: bool, every: u32) -> Result<(String, bool)> {
             self.every.lock().unwrap().push(every);
+            if matches!(*self.behaviour.lock().unwrap(), Behaviour::SlowCreate) {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+            }
             let n = self.created.fetch_add(1, Ordering::SeqCst);
             let open = self.open.fetch_add(1, Ordering::SeqCst) + 1;
             self.most.fetch_max(open, Ordering::SeqCst);
@@ -551,7 +577,7 @@ mod tests {
                 Behaviour::FailStart => Err(anyhow!("refused")),
                 Behaviour::Silent => Ok(()),
                 Behaviour::Hang => std::future::pending().await,
-                Behaviour::Answer => {
+                Behaviour::Answer | Behaviour::SlowCreate => {
                     let _ = self.sent.send(s.clone());
                     Ok(())
                 }
@@ -774,5 +800,16 @@ mod tests {
         let l = Locator::new(fake.clone());
         l.locate(true, Duration::ZERO).await.unwrap();
         assert_eq!(*fake.every.lock().unwrap(), vec![0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_made_after_the_lookup_gave_up_is_closed() {
+        let fake = Arc::new(Fake::new(Behaviour::SlowCreate));
+        let l = Locator::new(fake.clone());
+        assert!(l.locate(true, Duration::ZERO).await.is_err());
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        settle().await;
+        assert_eq!(fake.created.load(Ordering::SeqCst), 1);
+        assert_eq!(fake.open.load(Ordering::SeqCst), 0);
     }
 }
